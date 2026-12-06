@@ -17,6 +17,11 @@ second and share its memory until they change it.
 
 Status: early development. Tested on macOS (Apple silicon) and Linux (KVM).
 
+> **Want AI agents to test your app?** I'm looking for a few teams to set this up with: agents
+> test your web or desktop app on adf desktops from test cases written in plain English, and
+> report each bug with steps and screenshots.
+> [Book a 20-minute call](https://calendly.com/shivammittal2124/meeting-with-shivam).
+
 ## Install
 
 ```sh
