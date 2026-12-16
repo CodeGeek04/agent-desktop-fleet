@@ -13,7 +13,94 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
+
+func TestMCPIsolatedOverStdio(t *testing.T) {
+	smol := smolvmBin(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	bin := filepath.Join(t.TempDir(), "adf")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../cmd/adf").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	if out, err := exec.CommandContext(ctx, bin, "--smolvm", smol, "init").CombinedOutput(); err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+
+	connect := func() *mcp.ClientSession {
+		t.Helper()
+		cmd := exec.Command(bin, "--smolvm", smol, "mcp", "--isolated")
+		cmd.Stderr = os.Stderr
+		client := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "0"}, nil)
+		cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd, TerminateDuration: 20 * time.Second}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return cs
+	}
+	call := func(cs *mcp.ClientSession, tool string, args map[string]any, wantDenied bool) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || res.IsError != wantDenied {
+			t.Fatalf("%s (want denied=%v): %v %+v", tool, wantDenied, err, res)
+		}
+		return res
+	}
+	create := func(cs *mcp.ClientSession) string {
+		t.Helper()
+		start := time.Now()
+		res := call(cs, "create_desktop", map[string]any{}, false)
+		out, _ := res.StructuredContent.(map[string]any)
+		name, _ := out["desktop"].(string)
+		if name == "" {
+			t.Fatalf("expected a desktop name, got %+v", res.StructuredContent)
+		}
+		t.Logf("create_desktop took %s", time.Since(start))
+		return name
+	}
+
+	first, second := connect(), connect()
+	a, b := create(first), create(second)
+	if a == b {
+		t.Fatal("two isolated processes allocated the same desktop")
+	}
+	call(first, "screenshot", map[string]any{"desktop": b}, true)
+	call(second, "press_key", map[string]any{"desktop": a, "keys": "Return"}, true)
+
+	call(second, "move_mouse", map[string]any{"desktop": b, "x": 200, "y": 300, "screenshot": false}, false)
+	call(first, "move_mouse", map[string]any{"desktop": a, "x": 600, "y": 400, "screenshot": false}, false)
+	call(first, "press_key", map[string]any{"desktop": a, "keys": "ctrl+l", "screenshot": false}, false)
+	call(first, "type_text", map[string]any{"desktop": a, "text": "about:robots", "screenshot": false}, false)
+	call(first, "press_key", map[string]any{"desktop": a, "keys": "Return"}, false)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	res := call(second, "cursor_position", map[string]any{"desktop": b}, false)
+	pos, _ := res.StructuredContent.(map[string]any)
+	if pos["x"] != float64(200) || pos["y"] != float64(300) {
+		t.Fatalf("other connection changed the desktop pointer: %+v", pos)
+	}
+	manager := fleet.NewManager(smolvm.New(smol, runner.Exec{}), nil)
+	desktops, err := manager.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var survived bool
+	for _, d := range desktops {
+		if d.Name == a {
+			t.Fatal("disconnected desktop was not cleaned up")
+		}
+		survived = survived || d.Name == b
+	}
+	if !survived {
+		t.Fatal("surviving desktop disappeared")
+	}
+}
 
 // TestMCPOverStdio builds adf, runs `adf mcp` as a child process and drives a desktop through it.
 func TestMCPOverStdio(t *testing.T) {
