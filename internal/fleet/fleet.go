@@ -36,11 +36,14 @@ type Runtime interface {
 	Start(ctx context.Context, name string, branchable bool) error
 	Branch(ctx context.Context, opts smolvm.BranchOpts) error
 	Stop(ctx context.Context, name string) error
+	ForceStop(ctx context.Context, name string) error
 	Delete(ctx context.Context, name string, cascade bool) error
 	Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
 	Stats(ctx context.Context, name string) (smolvm.Stats, error)
 	Pause(ctx context.Context, name string) error
 	Resume(ctx context.Context, name string) error
+	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
+	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
 }
 
 // Errors callers can test with errors.Is.
@@ -236,10 +239,38 @@ func (m *Manager) WarmTemplate(ctx context.Context) error {
 	if err := m.ensureBranchSource(ctx, t); err != nil {
 		return err
 	}
-	if _, err := m.RT.Exec(ctx, TemplateName, nil, "desktop-start"); err != nil {
+	_, err = m.RT.Exec(ctx, TemplateName, nil, "desktop-start")
+	var se *smolvm.Error
+	if errors.As(err, &se) {
+		// smolvm itself refused, rather than the script failing inside the guest. A template
+		// left running by an older smolvm does this after an upgrade ("image not found").
+		// Desktops branched from it keep running when it restarts, so restart it once.
+		m.logf(ctx, "the template did not take a command (%v); restarting it", err)
+		if rerr := m.restartTemplate(ctx); rerr != nil {
+			return fmt.Errorf("start template desktop: %w (restarting the template also failed: %v)", err, rerr)
+		}
+		_, err = m.RT.Exec(ctx, TemplateName, nil, "desktop-start")
+	}
+	if err != nil {
 		return fmt.Errorf("start template desktop: %w", err)
 	}
 	return m.waitDesktopReady(ctx, TemplateName)
+}
+
+// restartTemplate stops the template, forcing it when a clean stop fails, and starts it
+// again as a branch source. The template holds no work of its own: everything it needs is
+// provisioned on its disk, which a forced stop keeps.
+func (m *Manager) restartTemplate(ctx context.Context) error {
+	if err := m.RT.Stop(ctx, TemplateName); err != nil {
+		m.logf(ctx, "stopping the template failed (%v); forcing it", err)
+		if err := m.RT.ForceStop(ctx, TemplateName); err != nil {
+			return fmt.Errorf("stop template: %w", err)
+		}
+	}
+	if err := m.RT.Start(ctx, TemplateName, true); err != nil {
+		return fmt.Errorf("start template: %w", err)
+	}
+	return nil
 }
 
 // waitDesktopReady polls until Firefox has a visible window. If the first poll already
@@ -400,7 +431,8 @@ func (m *Manager) Pause(ctx context.Context, name string) error {
 	return m.RT.Pause(ctx, mc.Name)
 }
 
-// Delete stops a desktop if it runs and removes it.
+// Delete stops a desktop if it runs and removes it. A desktop that will not stop cleanly
+// (for example one an older smolvm started) is removed anyway: its files are going away.
 func (m *Manager) Delete(ctx context.Context, name string) error {
 	mc, err := m.mustFind(ctx, name)
 	if err != nil {
@@ -408,10 +440,79 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	}
 	if mc.State == "running" {
 		if err := m.RT.Stop(ctx, mc.Name); err != nil {
-			return fmt.Errorf("stop %q: %w", name, err)
+			m.logf(ctx, "stopping desktop %q failed (%v); removing it anyway", name, err)
 		}
 	}
 	return m.RT.Delete(ctx, mc.Name, false)
+}
+
+// Save writes a copy of a desktop, memory included, to path, which must end in
+// .checkpoint. Restore brings it back here or on another computer with the same CPU
+// architecture (an Apple silicon Mac's copy also restores on arm64 Linux), with its
+// windows and programs as they were. With store set, chunks already saved there are reused,
+// so desktops from the same template cost only their differences, and path becomes a
+// directory on the store's filesystem. A running desktop pauses for about half a second; a
+// paused or stopped one is woken for the save and put back as it was.
+func (m *Manager) Save(ctx context.Context, name, path, store string) error {
+	mc, err := m.mustFind(ctx, name)
+	if err != nil {
+		return err
+	}
+	was := mc.State
+	if was != "running" {
+		if err := m.Start(ctx, name); err != nil {
+			return fmt.Errorf("wake %q to save it: %w", name, err)
+		}
+	}
+	m.logf(ctx, "saving desktop %q to %s", name, path)
+	err = m.RT.Checkpoint(ctx, smolvm.CheckpointOpts{Name: mc.Name, Output: path, Store: store})
+	if err != nil {
+		err = fmt.Errorf("save %q: %w", name, err)
+	}
+	var back error
+	switch was {
+	case "paused":
+		back = m.RT.Pause(ctx, mc.Name)
+	case "stopped":
+		back = m.RT.Stop(ctx, mc.Name)
+	}
+	if back != nil && err == nil {
+		err = fmt.Errorf("saved %q, but putting it back to %s failed: %w", name, was, back)
+	}
+	return err
+}
+
+// Restore creates a desktop named name from a copy that Save wrote, and continues it where
+// it was saved. The copy does not need this computer's template.
+func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, error) {
+	if err := ValidateName(name); err != nil {
+		return Desktop{}, err
+	}
+	machine := DesktopPrefix + name
+	existing, err := m.find(ctx, machine)
+	if err != nil {
+		return Desktop{}, err
+	}
+	if existing != nil {
+		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
+	}
+	if err := m.checkCapacity(ctx); err != nil {
+		return Desktop{}, err
+	}
+	m.logf(ctx, "restoring desktop %q from %s", name, path)
+	err = m.RT.Restore(ctx, smolvm.RestoreOpts{From: path, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop}})
+	if err != nil {
+		return Desktop{}, fmt.Errorf("restore %q: %w", name, err)
+	}
+	if err := m.RT.Start(ctx, machine, false); err != nil {
+		// Leave nothing half made, so the same restore can be tried again.
+		_ = m.RT.Delete(ctx, machine, false)
+		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
+	}
+	if err := m.waitDesktopReady(ctx, machine); err != nil {
+		return Desktop{}, err
+	}
+	return Desktop{Name: name, Machine: machine, State: "running"}, nil
 }
 
 // Exec runs argv inside a desktop and returns its stdout.

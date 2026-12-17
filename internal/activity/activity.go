@@ -19,6 +19,7 @@ const (
 	SourceAgent   = "agent"   // an MCP tool call
 	SourceConsole = "console" // a person using the web console
 	SourceCua     = "cua"     // a Cua SDK client through adf cua-server
+	SourceCLI     = "cli"     // an adf command run in a terminal, by a person or a coding agent
 )
 
 // Event is one action on one desktop.

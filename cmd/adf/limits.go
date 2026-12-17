@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
@@ -82,13 +82,67 @@ func humanDuration(d time.Duration) string {
 	return d.String()
 }
 
-// pauseUnsupported explains why pausing does not work on this host, or returns "".
-// smolvm 1.37 on Linux cannot resume a paused branched desktop ("rewrite qcow2 backing:
-// permission denied"), and a paused desktop cannot be stopped or started either, so pausing
-// would strand it. ADF_PAUSE=1 forces pausing on once smolvm fixes this.
-func pauseUnsupported() string {
-	if os.Getenv("ADF_PAUSE") == "1" || runtime.GOOS != "linux" {
+// minSmolvm is the oldest smolvm adf recommends. Before 1.38 smolvm on Linux could not
+// resume a paused branched desktop ("rewrite qcow2 backing: permission denied",
+// smol-machines/smolvm#2477), and a paused desktop could then be neither stopped nor
+// started, so pausing would strand it.
+var minSmolvm = [3]int{1, 38, 0}
+
+const upgradeSmolvm = "curl -sSL https://smolmachines.com/install.sh | bash"
+
+// parseSmolvmVersion reads `smolvm --version` output such as "smolvm 1.41.4".
+func parseSmolvmVersion(out string) ([3]int, bool) {
+	var v [3]int
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		return v, false
+	}
+	parts := strings.SplitN(strings.TrimPrefix(fields[len(fields)-1], "v"), ".", 3)
+	if len(parts) != 3 {
+		return v, false
+	}
+	for i, p := range parts {
+		// Ignore a suffix such as "-rc1".
+		if j := strings.IndexFunc(p, func(r rune) bool { return r < '0' || r > '9' }); j >= 0 {
+			p = p[:j]
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+// olderThan reports whether version a comes before b.
+func olderThan(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// pauseUnsupported explains why pausing does not work on this host, or returns "". Only
+// Linux with a smolvm older than 1.38 (or one whose version cannot be read) is affected.
+// ADF_PAUSE=1 forces pausing on.
+func pauseUnsupported(goos string, smolvmVersion func() (string, error)) string {
+	if os.Getenv("ADF_PAUSE") == "1" || goos != "linux" {
 		return ""
 	}
-	return "smolvm cannot resume paused desktops on Linux yet"
+	out, err := smolvmVersion()
+	if err != nil {
+		return "the smolvm version could not be read"
+	}
+	v, ok := parseSmolvmVersion(out)
+	if !ok {
+		return fmt.Sprintf("the smolvm version %q could not be read", strings.TrimSpace(out))
+	}
+	if olderThan(v, minSmolvm) {
+		return fmt.Sprintf("smolvm %d.%d.%d cannot resume paused desktops on Linux; upgrade it with: %s",
+			v[0], v[1], v[2], upgradeSmolvm)
+	}
+	return ""
 }

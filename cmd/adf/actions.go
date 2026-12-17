@@ -19,7 +19,11 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			png, err := a.fleet.Computer(args[0]).Screenshot(cmd.Context())
+			var png []byte
+			err := a.record(args[0], "screenshot", "", func() (err error) {
+				png, err = a.fleet.Computer(args[0]).Screenshot(cmd.Context())
+				return err
+			})
 			if err != nil {
 				return err
 			}
@@ -50,11 +54,20 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			c := a.fleet.Computer(args[0])
-			if double {
-				return c.DoubleClick(cmd.Context(), p[0], p[1], computer.Button(button))
+			detail := pointDetail(p[0], p[1])
+			if button != "" && button != "left" {
+				detail += " " + button
 			}
-			return c.Click(cmd.Context(), p[0], p[1], computer.Button(button))
+			if double {
+				detail += " double"
+			}
+			return a.record(args[0], "click", detail, func() error {
+				c := a.fleet.Computer(args[0])
+				if double {
+					return c.DoubleClick(cmd.Context(), p[0], p[1], computer.Button(button))
+				}
+				return c.Click(cmd.Context(), p[0], p[1], computer.Button(button))
+			})
 		},
 	}
 	click.Flags().StringVar(&button, "button", "left", "left, middle or right")
@@ -72,7 +85,9 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			return a.fleet.Computer(args[0]).Move(cmd.Context(), p[0], p[1])
+			return a.record(args[0], "move_mouse", pointDetail(p[0], p[1]), func() error {
+				return a.fleet.Computer(args[0]).Move(cmd.Context(), p[0], p[1])
+			})
 		},
 	}
 
@@ -88,7 +103,9 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			return a.fleet.Computer(args[0]).Drag(cmd.Context(), p[0], p[1], p[2], p[3])
+			return a.record(args[0], "drag", pointDetail(p[0], p[1])+" to "+pointDetail(p[2], p[3]), func() error {
+				return a.fleet.Computer(args[0]).Drag(cmd.Context(), p[0], p[1], p[2], p[3])
+			})
 		},
 	}
 
@@ -106,7 +123,10 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			return a.fleet.Computer(args[0]).Scroll(cmd.Context(), p[0], p[1], computer.Direction(dir), amount)
+			detail := fmt.Sprintf("%s %d at %s", dir, amount, pointDetail(p[0], p[1]))
+			return a.record(args[0], "scroll", detail, func() error {
+				return a.fleet.Computer(args[0]).Scroll(cmd.Context(), p[0], p[1], computer.Direction(dir), amount)
+			})
 		},
 	}
 	scroll.Flags().StringVar(&dir, "dir", "down", "up, down, left or right")
@@ -120,7 +140,9 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			return a.fleet.Computer(args[0]).Type(cmd.Context(), args[1])
+			return a.record(args[0], "type_text", typedDetail(args[1]), func() error {
+				return a.fleet.Computer(args[0]).Type(cmd.Context(), args[1])
+			})
 		},
 	}
 
@@ -132,7 +154,9 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			return a.fleet.Computer(args[0]).Key(cmd.Context(), args[1])
+			return a.record(args[0], "press_key", args[1], func() error {
+				return a.fleet.Computer(args[0]).Key(cmd.Context(), args[1])
+			})
 		},
 	}
 
@@ -161,7 +185,11 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			out, err := a.fleet.Exec(cmd.Context(), args[0], args[1:]...)
+			var out []byte
+			err := a.record(args[0], "run_command", commandDetail(args[1:]), func() (err error) {
+				out, err = a.fleet.Exec(cmd.Context(), args[0], args[1:]...)
+				return err
+			})
 			if _, werr := cmd.OutOrStdout().Write(out); werr != nil && err == nil {
 				err = werr
 			}

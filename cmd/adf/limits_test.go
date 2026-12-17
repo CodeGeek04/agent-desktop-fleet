@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,5 +46,45 @@ func TestIdleFromEnv(t *testing.T) {
 	t.Setenv("ADF_IDLE_PAUSE", "soon")
 	if _, err := idleFromEnv(); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestParseSmolvmVersion(t *testing.T) {
+	cases := map[string][3]int{"smolvm 1.41.4\n": {1, 41, 4}, "smolvm v1.38.0-rc1": {1, 38, 0}, "1.37.7": {1, 37, 7}}
+	for in, want := range cases {
+		if got, ok := parseSmolvmVersion(in); !ok || got != want {
+			t.Errorf("%q = %v %v, want %v", in, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"", "smolvm", "smolvm 1.38", "smolvm x.y.z"} {
+		if _, ok := parseSmolvmVersion(bad); ok {
+			t.Errorf("%q parsed, want failure", bad)
+		}
+	}
+}
+
+func TestPauseUnsupported(t *testing.T) {
+	version := func(v string, err error) func() (string, error) {
+		return func() (string, error) { return v, err }
+	}
+	t.Setenv("ADF_PAUSE", "")
+	if got := pauseUnsupported("darwin", version("", errors.New("never asked"))); got != "" {
+		t.Errorf("macOS: %q, want pausing on", got)
+	}
+	if got := pauseUnsupported("linux", version("smolvm 1.38.0", nil)); got != "" {
+		t.Errorf("Linux 1.38: %q, want pausing on", got)
+	}
+	if got := pauseUnsupported("linux", version("smolvm 1.41.4", nil)); got != "" {
+		t.Errorf("Linux 1.41: %q, want pausing on", got)
+	}
+	if got := pauseUnsupported("linux", version("smolvm 1.37.7", nil)); !strings.Contains(got, "1.37.7") || !strings.Contains(got, "install.sh") {
+		t.Errorf("Linux 1.37: %q, want the version and how to upgrade", got)
+	}
+	if got := pauseUnsupported("linux", version("", errors.New("boom"))); got == "" {
+		t.Error("an unreadable version must keep pausing off")
+	}
+	t.Setenv("ADF_PAUSE", "1")
+	if got := pauseUnsupported("linux", version("smolvm 1.37.7", nil)); got != "" {
+		t.Errorf("ADF_PAUSE=1: %q, want pausing forced on", got)
 	}
 }

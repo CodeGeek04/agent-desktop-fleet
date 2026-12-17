@@ -80,13 +80,15 @@ function humanSeconds(sec) {
   return sec % 60 === 0 ? `${sec / 60} min` : `${sec} s`;
 }
 
-// Where pausing is not available (Linux for now), the same button stops the desktop.
+// Where pausing is not available (Linux with a smolvm older than 1.38), the same button stops the desktop.
 const sleepWord = () => (state.status && state.status.pause_unsupported ? "Stop" : "Pause");
 
 const describe = (e) => e.action.replaceAll("_", " ") + (e.detail ? " " + e.detail : "");
-// Agents reach desktops through adf mcp ("agent") or adf cua-server ("cua"); people through the console.
+// Agents reach desktops through adf mcp ("agent"), adf cua-server ("cua") or adf commands in a
+// terminal ("cli", usually a coding agent); people through the console.
 const byAgent = (e) => e.source !== "console";
-const who = (e) => (e.source === "console" ? "You" : e.source === "cua" ? "Cua agent" : "Agent");
+const SOURCE_NAMES = { console: "You", cua: "Cua agent", cli: "CLI" };
+const who = (e) => SOURCE_NAMES[e.source] || "Agent";
 const desktop = (name) => state.desktops.find((d) => d.name === name);
 const recent = (e, ms) => Boolean(e) && Date.now() - Date.parse(e.time) < ms;
 

@@ -25,6 +25,9 @@ type Fake struct {
 	StartDelay time.Duration
 	// StatsFunc decides each Stats result. Nil returns zero stats.
 	StatsFunc func(name string) (smolvm.Stats, error)
+	// StopFunc, when set, can make a stop fail: a non-nil error leaves the machine running.
+	// force tells a ForceStop from a Stop.
+	StopFunc func(name string, force bool) error
 }
 
 // New returns an empty Fake.
@@ -102,13 +105,27 @@ func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 }
 
 // Stop implements fleet.Runtime.
-func (f *Fake) Stop(_ context.Context, name string) error {
+func (f *Fake) Stop(_ context.Context, name string) error { return f.stop(name, false) }
+
+// ForceStop implements fleet.Runtime.
+func (f *Fake) ForceStop(_ context.Context, name string) error { return f.stop(name, true) }
+
+func (f *Fake) stop(name string, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("stop " + name)
+	if force {
+		f.record("force-stop " + name)
+	} else {
+		f.record("stop " + name)
+	}
 	m, ok := f.Machines[name]
 	if !ok {
 		return fmt.Errorf("vm not found: %s", name)
+	}
+	if f.StopFunc != nil {
+		if err := f.StopFunc(name, force); err != nil {
+			return err
+		}
 	}
 	m.State = "stopped"
 	return nil
@@ -184,5 +201,33 @@ func (f *Fake) Resume(_ context.Context, name string) error {
 		return fmt.Errorf("machine %s is not paused", name)
 	}
 	m.State = "running"
+	return nil
+}
+
+// Checkpoint implements fleet.Runtime. Like smolvm, it needs a running machine.
+func (f *Fake) Checkpoint(_ context.Context, o smolvm.CheckpointOpts) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec := "checkpoint " + o.Name + " to " + o.Output
+	if o.Store != "" {
+		rec += " store=" + o.Store
+	}
+	f.record(rec)
+	m, ok := f.Machines[o.Name]
+	if !ok || m.State != "running" {
+		return &smolvm.Error{Code: "SMOLVM_ERROR", Message: "machine '" + o.Name + "' must be running"}
+	}
+	return nil
+}
+
+// Restore implements fleet.Runtime. The new machine is stopped, like after smolvm's create --from.
+func (f *Fake) Restore(_ context.Context, o smolvm.RestoreOpts) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(fmt.Sprintf("restore %s from %s %s", o.Name, o.From, labelString(o.Labels)))
+	if _, ok := f.Machines[o.Name]; ok {
+		return fmt.Errorf("machine %s already exists", o.Name)
+	}
+	f.Machines[o.Name] = &smolvm.Machine{Name: o.Name, State: "stopped", Labels: o.Labels}
 	return nil
 }
