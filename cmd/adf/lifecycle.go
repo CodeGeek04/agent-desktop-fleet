@@ -27,6 +27,9 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			} else if v, err := smolvm.New(bin, runner.Exec{}).Version(cmd.Context()); err != nil {
 				fmt.Fprintln(out, "FAIL smolvm:", err)
 				healthy = false
+			} else if pv, ok := parseSmolvmVersion(v); ok && olderThan(pv, minSmolvm) {
+				fmt.Fprintf(out, "warn smolvm: %s (%s) is older than %d.%d; pausing on Linux needs it. Upgrade with: %s\n",
+					v, bin, minSmolvm[0], minSmolvm[1], upgradeSmolvm)
 			} else {
 				fmt.Fprintf(out, "ok   smolvm: %s (%s)\n", v, bin)
 			}
@@ -74,7 +77,11 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			}
 			for _, name := range args {
 				start := time.Now()
-				if _, err := a.fleet.CreateDesktop(cmd.Context(), name); err != nil {
+				err := a.record(name, "create_desktop", "", func() error {
+					_, err := a.fleet.CreateDesktop(cmd.Context(), name)
+					return err
+				})
+				if err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s\n", name, time.Since(start).Round(10*time.Millisecond))
@@ -113,7 +120,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			for _, name := range args {
-				if err := a.fleet.Stop(cmd.Context(), name); err != nil {
+				if err := a.record(name, "stop_desktop", "", func() error { return a.fleet.Stop(cmd.Context(), name) }); err != nil {
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "stopped", name)
@@ -132,7 +139,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			}
 			for _, name := range args {
 				begin := time.Now()
-				if err := a.fleet.Start(cmd.Context(), name); err != nil {
+				if err := a.record(name, "start_desktop", "", func() error { return a.fleet.Start(cmd.Context(), name) }); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "started %s in %s\n", name, time.Since(begin).Round(10*time.Millisecond))
@@ -150,7 +157,11 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			for _, name := range args {
-				how, err := a.fleet.Sleep(cmd.Context(), name)
+				var how string
+				err := a.record(name, "pause_desktop", "", func() (err error) {
+					how, err = a.fleet.Sleep(cmd.Context(), name)
+					return err
+				})
 				if err != nil {
 					return err
 				}
@@ -209,7 +220,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			for _, name := range args {
-				if err := a.fleet.Delete(cmd.Context(), name); err != nil {
+				if err := a.record(name, "delete_desktop", "", func() error { return a.fleet.Delete(cmd.Context(), name) }); err != nil {
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "removed", name)

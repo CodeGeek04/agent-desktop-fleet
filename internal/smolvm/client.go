@@ -126,6 +126,47 @@ func (c *Client) Stop(ctx context.Context, name string) error {
 	return err
 }
 
+// ForceStop stops a machine at once, without syncing its filesystems, so writes not yet on
+// disk are lost. It works where Stop cannot, such as on a machine an older smolvm started.
+func (c *Client) ForceStop(ctx context.Context, name string) error {
+	_, err := c.machine(ctx, nil, "stop", "--name", name, "--force")
+	return err
+}
+
+// CheckpointOpts configures a checkpoint of a running machine.
+type CheckpointOpts struct {
+	Name   string // the running machine
+	Output string // where to write it; smolvm requires a name ending in .checkpoint
+	Store  string // optional directory whose unchanged chunks are reused; Output then becomes a directory
+}
+
+// Checkpoint saves a running machine, memory included, as a portable checkpoint that
+// `machine create --from` restores on any host with the same CPU architecture. The machine
+// pauses for a moment and keeps running. smolvm never overwrites an existing output.
+func (c *Client) Checkpoint(ctx context.Context, o CheckpointOpts) error {
+	args := []string{"--name", o.Name, "--output", o.Output}
+	if o.Store != "" {
+		args = append(args, "--store", o.Store)
+	}
+	_, err := c.machine(ctx, nil, "checkpoint", args...)
+	return err
+}
+
+// RestoreOpts configures a machine created from a checkpoint.
+type RestoreOpts struct {
+	From   string // a .checkpoint file or directory
+	Name   string
+	Labels map[string]string
+}
+
+// Restore creates a stopped machine from a checkpoint. Starting it continues the saved
+// execution: running programs and memory come back as they were.
+func (c *Client) Restore(ctx context.Context, o RestoreOpts) error {
+	args := append([]string{"--name", o.Name, "--from", o.From}, labelArgs(o.Labels)...)
+	_, err := c.machine(ctx, nil, "create", args...)
+	return err
+}
+
 // Delete removes a machine. cascade also removes children branched from it.
 func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 	args := []string{"--name", name, "--force"}

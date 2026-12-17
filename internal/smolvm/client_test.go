@@ -86,6 +86,17 @@ func TestLifecycleArgs(t *testing.T) {
 		}, []string{"machine", "branch", "--error-format", "json", "--from", "adf-template", "--name", "adf-a", "--label", "adf.role=desktop"}},
 		{"stop", func(c *Client) error { return c.Stop(ctx, "n") },
 			[]string{"machine", "stop", "--error-format", "json", "--name", "n"}},
+		{"force stop", func(c *Client) error { return c.ForceStop(ctx, "n") },
+			[]string{"machine", "stop", "--error-format", "json", "--name", "n", "--force"}},
+		{"checkpoint", func(c *Client) error {
+			return c.Checkpoint(ctx, CheckpointOpts{Name: "adf-a", Output: "/s/a.checkpoint"})
+		}, []string{"machine", "checkpoint", "--error-format", "json", "--name", "adf-a", "--output", "/s/a.checkpoint"}},
+		{"checkpoint into a store", func(c *Client) error {
+			return c.Checkpoint(ctx, CheckpointOpts{Name: "adf-a", Output: "/s/a.checkpoint", Store: "/s"})
+		}, []string{"machine", "checkpoint", "--error-format", "json", "--name", "adf-a", "--output", "/s/a.checkpoint", "--store", "/s"}},
+		{"restore", func(c *Client) error {
+			return c.Restore(ctx, RestoreOpts{From: "/s/a.checkpoint", Name: "adf-b", Labels: map[string]string{"adf.role": "desktop"}})
+		}, []string{"machine", "create", "--error-format", "json", "--name", "adf-b", "--from", "/s/a.checkpoint", "--label", "adf.role=desktop"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },

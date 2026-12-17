@@ -600,3 +600,169 @@ func TestEnsureTemplateFallsBackWhenPrebuiltIsUnavailable(t *testing.T) {
 		t.Fatal("the fallback must provision the template")
 	}
 }
+
+func TestWarmTemplateRestartsTemplateThatRefusesCommands(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	refused := false
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if argv[0] == "desktop-start" && !refused {
+			refused = true
+			return nil, &smolvm.Error{Code: "SMOLVM_ERROR", Message: "agent operation failed: run command: image not found"}
+		}
+		return nil, nil
+	}
+	rt.StopFunc = func(_ string, force bool) error {
+		if !force {
+			return &smolvm.Error{Code: "SMOLVM_ERROR", Message: "guest did not confirm filesystem synchronization"}
+		}
+		return nil
+	}
+	if err := testManager(rt).WarmTemplate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"exec adf-template desktop-start",
+		"stop adf-template",
+		"force-stop adf-template",
+		"start adf-template branchable=true",
+		"exec adf-template desktop-start",
+	}
+	if got := rt.Calls(); !reflect.DeepEqual(got[:len(want)], want) {
+		t.Fatalf("calls = %q, want them to start with %q", got, want)
+	}
+}
+
+func TestWarmTemplateKeepsTemplateWhenTheScriptFails(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if argv[0] == "desktop-start" {
+			return nil, errors.New("exit status 1: Xvfb failed")
+		}
+		return nil, nil
+	}
+	err := testManager(rt).WarmTemplate(ctx)
+	if err == nil || !strings.Contains(err.Error(), "Xvfb failed") {
+		t.Fatalf("err = %v, want the script's error", err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.Contains(c, "stop") {
+			t.Fatalf("a failing script must not restart the template: %q", rt.Calls())
+		}
+	}
+}
+
+func TestDeleteRemovesDesktopThatWillNotStop(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-a"] = &smolvm.Machine{Name: "adf-a", State: "running", Labels: map[string]string{LabelRole: RoleDesktop}}
+	rt.StopFunc = func(string, bool) error { return errors.New("stale file handle") }
+	if err := testManager(rt).Delete(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rt.Machines["adf-a"]; ok {
+		t.Fatal("desktop still exists")
+	}
+}
+
+func desktopIn(rt *fleettest.Fake, name, state string) {
+	rt.Machines[DesktopPrefix+name] = &smolvm.Machine{Name: DesktopPrefix + name, State: state,
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+}
+
+func TestSaveRunningDesktop(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "running")
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", "/s"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"checkpoint adf-a to /s/a.checkpoint store=/s"}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestSavePausedDesktopPausesItAgain(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "paused")
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	if got[0] != "resume adf-a" || got[len(got)-2] != "checkpoint adf-a to /s/a.checkpoint" || got[len(got)-1] != "pause adf-a" {
+		t.Fatalf("calls = %q", got)
+	}
+	if rt.Machines["adf-a"].State != "paused" {
+		t.Fatalf("state = %s, want paused", rt.Machines["adf-a"].State)
+	}
+}
+
+func TestSaveStoppedDesktopStopsItAgain(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "stopped")
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	if got[0] != "start adf-a branchable=false" || got[len(got)-1] != "stop adf-a" {
+		t.Fatalf("calls = %q", got)
+	}
+	if rt.Machines["adf-a"].State != "stopped" {
+		t.Fatalf("state = %s, want stopped", rt.Machines["adf-a"].State)
+	}
+}
+
+func TestSaveUnknownDesktop(t *testing.T) {
+	err := testManager(fleettest.New()).Save(ctx, "nope", "/s/a.checkpoint", "")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
+	rt := fleettest.New()
+	d, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != (Desktop{Name: "b", Machine: "adf-b", State: "running"}) {
+		t.Fatalf("desktop = %+v", d)
+	}
+	want := []string{
+		"restore adf-b from /s/a.checkpoint adf.role=desktop",
+		"start adf-b branchable=false",
+		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
+	}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	ds, _ := testManager(rt).List(ctx)
+	if len(ds) != 1 || ds[0].Name != "b" {
+		t.Fatalf("list = %+v, want the restored desktop", ds)
+	}
+}
+
+func TestRestoreRefusesTakenAndBadNames(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "running")
+	m := testManager(rt)
+	if _, err := m.Restore(ctx, "/s/a.checkpoint", "a"); !errors.Is(err, ErrExists) {
+		t.Fatalf("err = %v, want ErrExists", err)
+	}
+	if _, err := m.Restore(ctx, "/s/a.checkpoint", "Bad_Name"); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("err = %v, want ErrInvalidName", err)
+	}
+}
+
+func TestRestoreRefusedWhenFull(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "running")
+	m := testManager(rt)
+	m.Limits.MaxRunning = 1
+	if _, err := m.Restore(ctx, "/s/a.checkpoint", "b"); !errors.Is(err, ErrNoCapacity) {
+		t.Fatalf("err = %v, want ErrNoCapacity", err)
+	}
+	if _, ok := rt.Machines["adf-b"]; ok {
+		t.Fatal("a refused restore must not create the machine")
+	}
+}

@@ -110,9 +110,34 @@ adf console
 Opens a local page with every desktop live, its CPU and memory, and the latest agent action. A
 desktop's border turns amber while an agent acts on it. Click a desktop to watch it closely,
 follow its activity feed, or press "Take control" to use your own mouse and keyboard on it.
-Agent actions from every `adf mcp` process (for example, each Claude Code session) show up as
-they happen. The page is served on 127.0.0.1 only, and the link it prints carries a one-time
+Agent actions from every `adf mcp` process (for example, each Claude Code session) and every
+`adf` command run in a terminal (marked CLI) show up as they happen. The page is served on 127.0.0.1 only, and the link it prints carries a one-time
 token.
+
+## Save a desktop and restore it anywhere
+
+```sh
+adf save shop                  # writes shop.checkpoint: memory, open windows and files
+adf rm shop                    # nothing left running, nothing using memory or CPU
+adf restore shop.checkpoint    # continues where it was saved, here or on another computer
+```
+
+A saved desktop is a single file you can keep, copy or move. `adf restore` continues it with the
+same windows, programs and memory, on any computer with adf and the same CPU type (a copy from
+an Apple silicon Mac also restores on arm64 Linux, but not the other way round, and not between
+arm64 and x86_64). Add `--name` to restore one copy more than once.
+
+Saving a running desktop pauses it for about half a second; a paused or stopped desktop is woken
+for the save and put back as it was. On an Apple M5 a copy is about 700 to 800 MB and takes 2 to
+3 s, and a restore takes about 4 s. Desktops share most of their contents, so with
+`--store DIR` each copy reuses what DIR already holds: there, a second desktop added 125 MB.
+
+```sh
+adf save shop --store ~/saved -o ~/saved/shop.checkpoint   # a directory, on the same disk as ~/saved
+```
+
+A paused desktop (`adf pause`) also uses no memory or CPU, but its saved state stays with this
+computer's smolvm; `adf save` makes the copy you can take elsewhere.
 
 ## Coming from Cua Cloud
 
@@ -195,9 +220,13 @@ resumes them. A new or waking desktop is refused, with advice, when it would lea
 short of memory.
 
 On Linux (an AWS c8i.4xlarge with nested virtualization) desktops share even more memory, about
-72 MB of host memory each. smolvm 1.37 cannot resume a paused desktop on Linux yet
-([smolvm#2477](https://github.com/smol-machines/smolvm/issues/2477)), so there pausing stops the
-desktop instead (files kept, windows closed) and idle desktops keep running.
+72 MB of host memory each. Pausing on Linux needs smolvm 1.38 or newer: older versions cannot
+resume a paused desktop ([smolvm#2477](https://github.com/smol-machines/smolvm/issues/2477)), so
+with them pausing stops the desktop instead (files kept, windows closed) and idle desktops keep
+running. `adf doctor` says when smolvm is too old.
+
+Before upgrading smolvm, stop or remove running desktops (`adf ls`, `adf stop NAME`): a newer
+smolvm cannot reach desktops an older one started. adf restarts its template by itself.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -205,12 +234,12 @@ desktop instead (files kept, windows closed) and idle desktops keep running.
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
 | `ADF_MAX_DESKTOPS` | none | hard cap on running desktops |
 | `ADF_IDLE_PAUSE` | 10m | pause desktops idle this long; `0` turns it off |
-| `ADF_PAUSE` | unset | set to `1` to pause on Linux once smolvm can resume there |
+| `ADF_PAUSE` | unset | set to `1` to pause on Linux even with a smolvm older than 1.38 |
 | `ADF_IMAGE` | prebuilt | `build` builds the template from Debian; a URL or file uses that image |
 
 ## Build from source
 
-Requires Go 1.25 and smolvm 1.37 or newer.
+Requires Go 1.25 and smolvm 1.38 or newer.
 
 ```sh
 go build -o bin/adf ./cmd/adf
