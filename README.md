@@ -101,6 +101,29 @@ Remote clients can use streamable HTTP with a bearer token:
 ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0.0.1:7400/mcp
 ```
 
+### One desktop per MCP connection
+
+For a chat that should not have access to the whole fleet, configure a dedicated stdio server with
+command `adf` and arguments `["mcp", "--isolated"]`. Start a **separate process per chat**. Clients
+that share one MCP process across chats also share its desktop; do not register an unrestricted
+`adf mcp` server alongside it if desktop access needs to be scoped.
+
+The client calls `create_desktop` with `{}` and uses the returned name with the screenshot,
+pointer, and keyboard tools. Creation is lazy, reuses the warm template, and returns the same
+desktop on repeated calls. Warm the template with `adf init` before starting chats if the first
+template download would exceed the client's tool timeout. If chats start together on a fresh fleet,
+only one ADF process prepares the shared template at a time; the others wait before branching
+their own desktops. Use the same user environment and smolvm state directory for processes that
+share a fleet. The scoped server rejects any other
+desktop name and does not expose fleet discovery, lifecycle, or guest shell tools. It deletes its
+desktop on a normal disconnect. If the process is forcibly killed, the host operator can remove a
+leftover `session-…` desktop with `adf rm`.
+
+This scopes the MCP connection, not host permissions. The host operator can still inspect the
+desktop in `adf console`. Do not give the chat a host shell, an unrestricted MCP or Cua endpoint,
+or other access to the local fleet if it must remain within its desktop. Native Windows
+virtualization is not supported by this mode.
+
 ## Watch and take over: the console
 
 ```sh

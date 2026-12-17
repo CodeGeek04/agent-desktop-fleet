@@ -3,6 +3,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -27,8 +28,9 @@ type Options struct {
 const DefaultSettle = 500 * time.Millisecond
 
 type tools struct {
-	fleet *fleet.Manager
-	opts  Options
+	fleet    *fleet.Manager
+	opts     Options
+	isolated *isolatedDesktop
 
 	mu      sync.Mutex
 	ensured bool // template provisioned during this process's lifetime
@@ -36,17 +38,22 @@ type tools struct {
 
 // New returns an MCP server whose tools manage and drive desktops through f.
 func New(f *fleet.Manager, opts Options) *mcp.Server {
+	t := &tools{fleet: f, opts: opts}
+	server := t.newServer(instructions())
+	t.addLifecycle(server)
+	t.addCommand(server)
+	return server
+}
+
+func (t *tools) newServer(instructions string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "adf",
 		Title:   "Agent desktop fleet",
-		Version: opts.Version,
+		Version: t.opts.Version,
 	}, &mcp.ServerOptions{
-		Instructions: instructions(),
+		Instructions: instructions,
 	})
-	t := &tools{fleet: f, opts: opts}
-	t.addLifecycle(server)
 	t.addActions(server)
-	t.addCommand(server)
 	return server
 }
 
@@ -84,6 +91,11 @@ func (t *tools) ensureTemplate(ctx context.Context) error {
 
 // computer returns the actions for a validated desktop name.
 func (t *tools) computer(name string) (*computer.Computer, error) {
+	if t.isolated != nil {
+		if err := t.isolated.authorize(name); err != nil {
+			return nil, err
+		}
+	}
 	if err := fleet.ValidateName(name); err != nil {
 		return nil, err
 	}
@@ -91,8 +103,11 @@ func (t *tools) computer(name string) (*computer.Computer, error) {
 }
 
 // explain turns runtime errors into messages an agent can act on.
-func explain(name string, err error) error {
+func (t *tools) explain(name string, err error) error {
 	if smolvm.IsNotFound(err) {
+		if t.isolated != nil {
+			return errors.New("this session's desktop was removed; reconnect to allocate a new one")
+		}
 		return fmt.Errorf("no running desktop named %q; call list_desktops or create_desktop", name)
 	}
 	return err
@@ -116,16 +131,16 @@ func (t *tools) withScreenshot(ctx context.Context, desktop string, want *bool, 
 	if want != nil && !*want {
 		return res, nil, nil
 	}
-	if err := sleepCtx(ctx, settle); err != nil {
-		return nil, nil, err
-	}
 	c, err := t.computer(desktop)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := sleepCtx(ctx, settle); err != nil {
+		return nil, nil, err
+	}
 	png, err := c.Screenshot(ctx)
 	if err != nil {
-		return nil, nil, explain(desktop, err)
+		return nil, nil, t.explain(desktop, err)
 	}
 	res.Content = append(res.Content, &mcp.ImageContent{Data: png, MIMEType: "image/png"})
 	return res, nil, nil

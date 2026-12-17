@@ -16,7 +16,11 @@ func recorded[In, Out any](t *tools, action string, desktop func(In) string, det
 		start := time.Now()
 		res, out, err := h(ctx, req, in)
 		if t.opts.Activity != nil {
-			e := activity.Event{Time: start, Desktop: desktop(in), Source: activity.SourceAgent, Action: action,
+			name := desktop(in)
+			if t.isolated != nil && t.isolated.name != name {
+				return res, out, err
+			}
+			e := activity.Event{Time: start, Desktop: name, Source: activity.SourceAgent, Action: action,
 				OK: err == nil, DurationMS: time.Since(start).Milliseconds()}
 			if detail != nil {
 				e.Detail = detail(in)
