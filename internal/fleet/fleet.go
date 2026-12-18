@@ -357,7 +357,8 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 }
 
 // Restore creates a desktop named name from a copy that Save wrote, and continues it where
-// it was saved. The copy does not need this computer's template.
+// it was saved. The copy does not need this computer's template. The restored desktop keeps
+// its catalog entry (OS).
 func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, error) {
 	if err := ValidateName(name); err != nil {
 		return Desktop{}, err
@@ -383,10 +384,34 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 		_ = m.RT.Delete(ctx, machine, false)
 		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
 	}
-	if err := m.waitDesktopReady(ctx, machine, image.Debian.WindowClass); err != nil {
+	o, err := m.restoredOS(ctx, machine)
+	if err == nil {
+		err = m.RT.SetLabels(ctx, machine, map[string]string{LabelOS: o.Name})
+	}
+	if err != nil {
+		_ = m.RT.Delete(ctx, machine, false) // leave nothing half made
+		return Desktop{}, fmt.Errorf("restore %q: %w", name, err)
+	}
+	if err := m.waitDesktopReady(ctx, machine, o.WindowClass); err != nil {
 		return Desktop{}, err
 	}
-	return Desktop{Name: name, Machine: machine, State: "running"}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
+}
+
+// restoredOS reads a restored desktop's catalog entry from /etc/adf-os. smolvm checkpoints do
+// not keep labels, so the guest is the only record. Debian desktops made before the catalog
+// have no such file and are the default entry.
+func (m *Manager) restoredOS(ctx context.Context, machine string) (image.OS, error) {
+	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", "cat /etc/adf-os 2>/dev/null || true")
+	if err != nil {
+		return image.OS{}, fmt.Errorf("read /etc/adf-os: %w", err)
+	}
+	name := strings.TrimSpace(string(out))
+	o, ok := image.Lookup(name)
+	if !ok {
+		return image.OS{}, fmt.Errorf("this checkpoint holds a %s desktop, which this version of adf does not know; upgrade adf", name)
+	}
+	return o, nil
 }
 
 // Exec runs argv inside a desktop and returns its stdout.

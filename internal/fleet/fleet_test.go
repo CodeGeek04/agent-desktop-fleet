@@ -733,12 +733,14 @@ func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d != (Desktop{Name: "b", Machine: "adf-b", State: "running"}) {
+	if d != (Desktop{Name: "b", Machine: "adf-b", State: "running", OS: "debian"}) {
 		t.Fatalf("desktop = %+v", d)
 	}
 	want := []string{
 		"restore adf-b from /s/a.checkpoint adf.role=desktop",
 		"start adf-b branchable=false",
+		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
+		"label adf-b adf.os=debian",
 		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
@@ -747,6 +749,44 @@ func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
 	ds, _ := testManager(rt).List(ctx)
 	if len(ds) != 1 || ds[0].Name != "b" {
 		t.Fatalf("list = %+v, want the restored desktop", ds)
+	}
+}
+
+// guestOS makes the guest's /etc/adf-os say name.
+func guestOS(rt *fleettest.Fake, name string) {
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if strings.Contains(strings.Join(argv, " "), "/etc/adf-os") {
+			return []byte(name + "\n"), nil
+		}
+		return nil, nil
+	}
+}
+
+func TestRestoreKeepsTheDesktopsOS(t *testing.T) {
+	rt := fleettest.New()
+	guestOS(rt, "ubuntu")
+	d, err := testManager(rt).Restore(ctx, "/s/u.checkpoint", "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.OS != "ubuntu" || rt.Machines["adf-u"].Labels[LabelOS] != "ubuntu" {
+		t.Fatalf("desktop = %+v, labels = %v", d, rt.Machines["adf-u"].Labels)
+	}
+	got := rt.Calls()
+	if last := got[len(got)-1]; !strings.HasSuffix(last, "--class google-chrome") {
+		t.Fatalf("last call = %q, want a wait for Chrome", last)
+	}
+}
+
+func TestRestoreOfAnUnknownOSRemovesTheDesktop(t *testing.T) {
+	rt := fleettest.New()
+	guestOS(rt, "plan9")
+	_, err := testManager(rt).Restore(ctx, "/s/p.checkpoint", "p")
+	if err == nil || !strings.Contains(err.Error(), "upgrade adf") {
+		t.Fatalf("err = %v, want advice to upgrade adf", err)
+	}
+	if _, ok := rt.Machines["adf-p"]; ok {
+		t.Fatal("the half-restored desktop must be removed")
 	}
 }
 
