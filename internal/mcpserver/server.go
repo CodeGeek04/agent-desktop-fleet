@@ -69,19 +69,25 @@ func instructions() string {
 func ptr[T any](v T) *T { return &v }
 
 // ensureTemplate provisions a catalog entry's template once per process; later calls are free.
+// t.mu guards only the ensured map, so a slow build of one OS never blocks another. The fleet
+// serializes work per template, so two concurrent first calls for the same OS are safe: the
+// second finds the template finished.
 func (t *tools) ensureTemplate(ctx context.Context, osName string) error {
 	if osName == "" {
 		osName = image.Default
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ensured[osName] {
+	done := t.ensured[osName]
+	t.mu.Unlock()
+	if done {
 		return nil
 	}
 	if err := t.fleet.EnsureTemplate(ctx, osName); err != nil {
 		return err
 	}
+	t.mu.Lock()
 	t.ensured[osName] = true
+	t.mu.Unlock()
 	return nil
 }
 

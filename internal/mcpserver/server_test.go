@@ -558,3 +558,48 @@ func TestCreateDesktopSchemaListsTheCatalog(t *testing.T) {
 	}
 	t.Fatal("create_desktop is missing")
 }
+
+func TestCreateDesktopDoesNotWaitForAnotherOSTemplateBuild(t *testing.T) {
+	rt := newTestRuntime() // warm Debian template, no Ubuntu template
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+	ubuntu := fleet.TemplateFor("ubuntu")
+	next := rt.ExecFunc
+	rt.ExecFunc = func(machine, stdin string, argv []string) ([]byte, error) {
+		if machine == ubuntu {
+			if argv[0] == "cat" {
+				return nil, errors.New("not provisioned")
+			}
+			once.Do(func() { close(started) })
+			<-release // the Ubuntu build is slow
+		}
+		return next(machine, stdin, argv)
+	}
+	cs := connect(t, rt)
+	done := make(chan *mcp.CallToolResult, 1)
+	go func() { done <- call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu"}) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the Ubuntu build never started")
+	}
+	deb := make(chan *mcp.CallToolResult, 1)
+	go func() { deb <- call(t, cs, "create_desktop", map[string]any{"name": "d"}) }()
+	select {
+	case res := <-deb:
+		if res.IsError {
+			t.Errorf("debian create: %s", text(res))
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("a Debian create waited for the Ubuntu template build")
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Ubuntu create never finished")
+	}
+}
