@@ -14,6 +14,7 @@ rm -f "$key"
 arch="$(dpkg --print-architecture)"
 echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
   > /etc/apt/sources.list.d/google-chrome.list
+dpkg --configure -a >/dev/null
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends google-chrome-stable >/dev/null
 apt-get clean

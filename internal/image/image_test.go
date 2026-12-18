@@ -164,3 +164,13 @@ func TestUbuntuDesktop(t *testing.T) {
 		t.Error("browser reset must remove Chrome's profile")
 	}
 }
+
+func TestUbuntuScriptsRepairInterruptedInstalls(t *testing.T) {
+	for name, script := range map[string]string{"setup": Ubuntu.Setup, "finish": Ubuntu.Finish} {
+		cmds := commands(script)
+		repair, apt := strings.Index(cmds, "dpkg --configure -a"), strings.Index(cmds, "apt-get")
+		if repair < 0 || repair > apt {
+			t.Errorf("%s: dpkg --configure -a must run before the first apt-get", name)
+		}
+	}
+}

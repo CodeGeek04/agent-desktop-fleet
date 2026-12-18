@@ -8,6 +8,7 @@
 set -eu
 
 export DEBIAN_FRONTEND=noninteractive
+dpkg --configure -a >/dev/null
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   xvfb xfwm4 xfce4-panel xdotool scrot \
