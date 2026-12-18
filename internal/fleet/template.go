@@ -394,7 +394,7 @@ func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now
 		if o.Name == image.Default || !templateIdle(findIn(ms, name), idle, now) {
 			continue
 		}
-		if m.stopIfIdle(ctx, o.Name, name, idle, now) {
+		if m.stopIfIdle(ctx, o, name, idle, now) {
 			stopped = append(stopped, o.Name)
 		}
 	}
@@ -403,7 +403,7 @@ func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now
 
 // stopIfIdle stops one template if, read again under its lock, it is still idle and not being
 // built. It reports whether this call stopped it.
-func (m *Manager) stopIfIdle(ctx context.Context, osName, name string, idle time.Duration, now time.Time) bool {
+func (m *Manager) stopIfIdle(ctx context.Context, o image.OS, name string, idle time.Duration, now time.Time) bool {
 	lock := m.templateLock(name)
 	if !lock.TryLock() {
 		return false // in use in this process; do not stall the loop behind a build
@@ -414,21 +414,23 @@ func (m *Manager) stopIfIdle(ctx context.Context, osName, name string, idle time
 	if err != nil || !templateIdle(t, idle, now) {
 		return false
 	}
-	// Another process may be building the template: its stamp only covers one step. The build
-	// holds provisionLock in the guest, so a failed probe means leave it.
-	if _, err := m.RT.Exec(ctx, name, nil, "flock", "-n", provisionLock, "true"); err != nil {
+	// Another process may be building the template: its stamp only covers one step, and the
+	// guest lock is free between steps. So the template must also be finished: the image marker
+	// holds the current version. One command checks both; any failure means busy or unfinished.
+	probe := []string{"flock", "-n", provisionLock, "sh", "-c", `test "$(cat /etc/adf-image-version 2>/dev/null)" = "$1"`, "sh", o.Version}
+	if _, err := m.RT.Exec(ctx, name, nil, probe...); err != nil {
 		return false
 	}
 	how := "no record of use"
 	if used, ok := templateUsed(t, now); ok {
 		how = "idle for " + now.Sub(used).Round(time.Second).String()
 	}
-	m.logf(ctx, "stopping the %s template (%s, limit %s)", osName, how, idle)
+	m.logf(ctx, "stopping the %s template (%s, limit %s)", o.Name, how, idle)
 	if err := m.RT.Stop(ctx, name); err != nil {
 		if t2, ferr := m.find(ctx, name); ferr == nil && (t2 == nil || t2.State != "running") {
 			return false // another process stopped it first
 		}
-		m.logf(ctx, "could not stop the %s template: %v", osName, err)
+		m.logf(ctx, "could not stop the %s template: %v", o.Name, err)
 		return false
 	}
 	return true

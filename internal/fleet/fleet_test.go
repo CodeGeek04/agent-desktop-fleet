@@ -1329,10 +1329,41 @@ func TestStopIdleTemplates(t *testing.T) {
 			wantCalls := []string(nil)
 			wantStopped := []string(nil)
 			if c.wantStop {
-				wantCalls, wantStopped = []string{"exec adf-template-ubuntu flock -n " + provisionLock + " true", "stop adf-template-ubuntu"}, []string{"ubuntu"}
+				wantCalls, wantStopped = []string{"exec adf-template-ubuntu " + strings.Join(idleProbe(image.Ubuntu.Version), " "), "stop adf-template-ubuntu"}, []string{"ubuntu"}
 			}
 			if !reflect.DeepEqual(rt.Calls(), wantCalls) || !reflect.DeepEqual(stopped, wantStopped) {
 				t.Fatalf("calls = %q, stopped = %q; want %q, %q", rt.Calls(), stopped, wantCalls, wantStopped)
+			}
+		})
+	}
+}
+
+// idleProbe is the command StopIdleTemplates runs in the guest: it succeeds only if the
+// provisioning lock is free and the image marker holds version.
+func idleProbe(version string) []string {
+	return []string{"flock", "-n", provisionLock, "sh", "-c", `test "$(cat /etc/adf-image-version 2>/dev/null)" = "$1"`, "sh", version}
+}
+
+func TestStopIdleTemplatesLeavesAnUnfinishedTemplate(t *testing.T) {
+	for _, marker := range []string{"", "old-version"} {
+		t.Run("marker "+marker, func(t *testing.T) {
+			rt := fleettest.New()
+			ubuntuTemplate(rt, "running")
+			rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+				// Stand in for the guest shell: the probe passes only if the marker is current.
+				if len(argv) == len(idleProbe("")) && argv[0] == "flock" && argv[1] == "-n" && marker != argv[len(argv)-1] {
+					return nil, errors.New("exit status 1")
+				}
+				return nil, nil
+			}
+			stopped, err := testManager(rt).StopIdleTemplates(ctx, time.Minute, time.Now().Add(time.Hour))
+			if err != nil || len(stopped) != 0 {
+				t.Fatalf("stopped = %q, err = %v", stopped, err)
+			}
+			for _, c := range rt.Calls() {
+				if strings.HasPrefix(c, "stop ") {
+					t.Fatalf("an unfinished template was stopped: %q", rt.Calls())
+				}
 			}
 		})
 	}
