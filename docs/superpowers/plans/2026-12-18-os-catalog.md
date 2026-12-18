@@ -2122,6 +2122,19 @@ func TestStopIdleTemplates(t *testing.T) {
 }
 ```
 
+```go
+func TestStopIdleTemplatesLeavesDesktopsAlone(t *testing.T) {
+	rt := fleettest.New()
+	// A desktop named template-ubuntu, made before such names were reserved.
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+	stopped, err := testManager(rt).StopIdleTemplates(ctx, time.Minute, time.Now())
+	if err != nil || len(stopped) != 0 || len(rt.Calls()) != 0 {
+		t.Fatalf("stopped = %q, calls = %q, err = %v", stopped, rt.Calls(), err)
+	}
+}
+```
+
 Add `"strconv"` to the test file's imports.
 
 - [ ] **Step 2: Run the tests to see them fail**
@@ -2194,10 +2207,11 @@ func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now
 	return stopped, nil
 }
 
-// templateIdle reports whether t runs and was last used at least idle before now. A template
-// with no usable adf.used label counts as idle.
+// templateIdle reports whether t is a running template last used at least idle before now. A
+// template with no usable adf.used label counts as idle. A machine at a template's name that is
+// not a template (a desktop named template-ubuntu, made before such names were reserved) never is.
 func templateIdle(t *smolvm.Machine, idle time.Duration, now time.Time) bool {
-	if t == nil || t.State != "running" {
+	if t == nil || t.State != "running" || t.Labels[LabelRole] != RoleTemplate {
 		return false
 	}
 	used, err := strconv.ParseInt(t.Labels[LabelUsed], 10, 64)
