@@ -17,6 +17,7 @@ const maxWaitSeconds = 30
 type screenshotIn struct {
 	Desktop     string  `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
 	WaitSeconds float64 `json:"wait_seconds,omitempty" jsonschema:"seconds to wait before capturing, 0 to 30, for pages that are still loading"`
+	Quiet       bool    `json:"quiet,omitempty" jsonschema:"leave this screenshot out of the activity feed; for programs that take one every second, such as a recorder"`
 }
 
 type clickIn struct {
@@ -79,7 +80,7 @@ func (t *tools) addActions(s *mcp.Server) {
 	act := &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(true)}
 
 	mcp.AddTool(s, &mcp.Tool{Name: "screenshot", Description: "Capture the desktop screen as a PNG. " + screen,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}}, recorded(t, "screenshot", func(in screenshotIn) string { return in.Desktop }, screenshotDetail, t.screenshot))
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}}, recordedUnless(t, "screenshot", func(in screenshotIn) string { return in.Desktop }, screenshotDetail, quietScreenshot, t.screenshot))
 	mcp.AddTool(s, &mcp.Tool{Name: "click", Description: "Move the pointer to a point and click. " + screen +
 		"Returns a screenshot afterwards unless screenshot is false.", Annotations: act}, recorded(t, "click", func(in clickIn) string { return in.Desktop }, clickDetail, t.click))
 	mcp.AddTool(s, &mcp.Tool{Name: "move_mouse", Description: "Move the pointer without clicking, for hover menus. " + screen,

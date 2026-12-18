@@ -616,3 +616,68 @@ func TestCreateDesktopActivityDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestQuietScreenshotIsNotRecorded(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if imgs := images(res); len(imgs) != 1 || !bytes.Equal(imgs[0], testPNG) {
+		t.Fatal("a quiet screenshot must still return the image")
+	}
+	if ev := rec.all(); len(ev) != 0 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietScreenshotErrorIsNotRecorded(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	if res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true, "wait_seconds": 31}); !res.IsError {
+		t.Fatal("expected a tool error")
+	}
+	if ev := rec.all(); len(ev) != 0 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestNormalScreenshotIsRecorded(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": false})
+	if ev := rec.all(); len(ev) != 2 || ev[0].Action != "screenshot" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestScreenshotQuietIsOptionalInTheSchema(t *testing.T) {
+	cs := connect(t, newTestRuntime())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "screenshot" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Properties["quiet"]; !ok {
+			t.Fatalf("no quiet property: %s", raw)
+		}
+		if len(s.Required) != 1 || s.Required[0] != "desktop" {
+			t.Fatalf("required = %v", s.Required)
+		}
+		return
+	}
+	t.Fatal("screenshot tool not listed")
+}

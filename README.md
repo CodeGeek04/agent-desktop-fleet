@@ -109,7 +109,8 @@ as `ws://127.0.0.1:49152/session`. Send the header `Host: 127.0.0.1:9222` when y
 Firefox refuses any other Host. Firefox allows one session at a time, so always end it with
 `session.end`. Sites can tell such a browser is automated (`navigator.webdriver` is true), so only
 ask for it when a program will record what the browser does; the screenshot and action tools do
-not need it. If the desktop is stopped and started again, Firefox comes back without browser
+not need it. A recorder that takes a screenshot every second can pass `quiet: true` to keep
+those frames out of the console's activity feed (and out of idle-pause timing). If the desktop is stopped and started again, Firefox comes back without browser
 control and the URL stops working: create a new desktop with browser control instead.
 
 ## Watch and take over: the console
