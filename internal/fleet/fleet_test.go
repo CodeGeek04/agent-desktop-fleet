@@ -195,7 +195,7 @@ func TestListReturnsOnlyDesktopsSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Desktop{{"a", "adf-a", "running"}, {"b", "adf-b", "stopped"}}
+	want := []Desktop{{Name: "a", Machine: "adf-a", State: "running"}, {Name: "b", Machine: "adf-b", State: "stopped"}}
 	if !reflect.DeepEqual(ds, want) {
 		t.Fatalf("got %+v, want %+v", ds, want)
 	}
@@ -764,5 +764,170 @@ func TestRestoreRefusedWhenFull(t *testing.T) {
 	}
 	if _, ok := rt.Machines["adf-b"]; ok {
 		t.Fatal("a refused restore must not create the machine")
+	}
+}
+
+func TestEnableBrowserControlRestoresTheNormalBrowserWhenTheScriptFails(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if len(argv) == 3 && argv[0] == "sh" && argv[2] == image.BrowserControlScript {
+			return nil, errors.New("exit status 1")
+		}
+		return nil, nil
+	}
+	m := testManager(rt)
+	m.FreePort = func() (int, error) { return 49152, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.EnableBrowserControl(ctx, "a"); err == nil || !strings.Contains(err.Error(), "browser control") {
+		t.Fatalf("err = %v, want a browser control error", err)
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	failed := strings.Index(calls, "exec adf-a sh -c "+image.BrowserControlScript)
+	restored := strings.Index(calls, "exec adf-a sh -c "+image.NormalBrowserScript)
+	if failed < 0 || restored < failed {
+		t.Fatalf("the normal browser was not started after the failure:\n%s", calls)
+	}
+	if strings.Contains(calls, "publish") {
+		t.Fatal("a port was published for a browser that is not listening")
+	}
+}
+
+func TestEnableBrowserControlReportsAFailedRestoreToo(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if len(argv) == 3 && argv[0] == "sh" {
+			return nil, errors.New("script failed")
+		}
+		return nil, nil
+	}
+	m := testManager(rt)
+	m.FreePort = func() (int, error) { return 49152, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.EnableBrowserControl(ctx, "a")
+	if err == nil || !strings.Contains(err.Error(), "browser control") || !strings.Contains(err.Error(), "restore") {
+		t.Fatalf("err = %v, want browser control and restore errors", err)
+	}
+}
+
+func TestEnableBrowserControlRetriesPublishOnceWithAFreshPort(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.PublishFunc = func(_ string, host, _ int) error {
+		if host == 49153 {
+			return errors.New("address in use")
+		}
+		return nil
+	}
+	m := testManager(rt)
+	next := 49152
+	m.FreePort = func() (int, error) { next++; return next, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	port, err := m.EnableBrowserControl(ctx, "a")
+	if err != nil || port != 49154 {
+		t.Fatalf("port, err = %d, %v, want 49154, nil", port, err)
+	}
+}
+
+func TestEnableBrowserControlConcurrentCallsShareOnePort(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	var mu sync.Mutex
+	next := 49152
+	m.FreePort = func() (int, error) { mu.Lock(); defer mu.Unlock(); next++; return next, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	ports := make([]int, 4)
+	for i := range ports {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ports[i], _ = m.EnableBrowserControl(ctx, "a")
+		}()
+	}
+	wg.Wait()
+	for _, p := range ports {
+		if p == 0 || p != ports[0] {
+			t.Fatalf("ports = %v, want one shared port", ports)
+		}
+	}
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "publish"); n != 1 {
+		t.Fatalf("%d publishes, want 1", n)
+	}
+}
+
+func TestEnableBrowserControlRestartsFirefoxAndPublishesAPort(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	m.FreePort = func() (int, error) { return 49152, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	port, err := m.EnableBrowserControl(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port != 49152 {
+		t.Fatalf("port = %d, want 49152", port)
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	if !strings.Contains(calls, "exec adf-a sh -c "+image.BrowserControlScript) {
+		t.Fatalf("Firefox was not restarted with browser control:\n%s", calls)
+	}
+	if !strings.Contains(calls, "publish adf-a 49152:9222") {
+		t.Fatalf("the port was not published:\n%s", calls)
+	}
+	ds, err := m.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ds) != 1 || ds[0].BrowserPort != 49152 {
+		t.Fatalf("List = %+v, want desktop a with browser port 49152", ds)
+	}
+}
+
+func TestEnableBrowserControlTwiceKeepsThePort(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	next := 49152
+	m.FreePort = func() (int, error) { next++; return next, nil }
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := m.EnableBrowserControl(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.EnableBrowserControl(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("ports %d then %d, want the same port", first, second)
+	}
+}
+
+func TestEnableBrowserControlNeedsARunningDesktop(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	rt.Machines["adf-a"].State = "stopped"
+	if _, err := m.EnableBrowserControl(ctx, "a"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("err = %v, want a not running error", err)
 	}
 }

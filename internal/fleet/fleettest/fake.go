@@ -28,6 +28,8 @@ type Fake struct {
 	// StopFunc, when set, can make a stop fail: a non-nil error leaves the machine running.
 	// force tells a ForceStop from a Stop.
 	StopFunc func(name string, force bool) error
+	// PublishFunc, when set, can make PublishPort fail: a non-nil error publishes nothing.
+	PublishFunc func(name string, host, guest int) error
 }
 
 // New returns an empty Fake.
@@ -229,5 +231,23 @@ func (f *Fake) Restore(_ context.Context, o smolvm.RestoreOpts) error {
 		return fmt.Errorf("machine %s already exists", o.Name)
 	}
 	f.Machines[o.Name] = &smolvm.Machine{Name: o.Name, State: "stopped", Labels: o.Labels}
+	return nil
+}
+
+// PublishPort implements fleet.Runtime.
+func (f *Fake) PublishPort(_ context.Context, name string, host, guest int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(fmt.Sprintf("publish %s %d:%d", name, host, guest))
+	if f.PublishFunc != nil {
+		if err := f.PublishFunc(name, host, guest); err != nil {
+			return err
+		}
+	}
+	m, ok := f.Machines[name]
+	if !ok {
+		return fmt.Errorf("machine %s not found", name)
+	}
+	m.PortMappings = append(m.PortMappings, smolvm.PortMapping{Host: host, Guest: guest, Protocol: "tcp"})
 	return nil
 }

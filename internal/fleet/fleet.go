@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -44,6 +45,7 @@ type Runtime interface {
 	Resume(ctx context.Context, name string) error
 	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
 	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
+	PublishPort(ctx context.Context, name string, host, guest int) error
 }
 
 // Errors callers can test with errors.Is.
@@ -85,8 +87,12 @@ type Manager struct {
 	// PauseUnsupported, when set, explains why desktops cannot be paused on this host. Sleep
 	// then stops desktops instead, and PauseIdle does nothing.
 	PauseUnsupported string
+	// FreePort returns a free TCP port on this computer's loopback, for publishing a guest port.
+	FreePort func() (int, error)
 
 	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
+
+	browserMu sync.Mutex // serializes EnableBrowserControl, so concurrent calls cannot publish two ports
 }
 
 // NewManager returns a Manager with default settings.
@@ -94,7 +100,7 @@ func NewManager(rt Runtime, log io.Writer) *Manager {
 	return &Manager{
 		RT: rt, Image: DefaultImage, Log: log,
 		ReadyTimeout: 60 * time.Second, Poll: 200 * time.Millisecond, Settle: 2 * time.Second,
-		Limits: DefaultLimits(),
+		Limits: DefaultLimits(), FreePort: freeLoopbackPort,
 	}
 }
 
@@ -222,6 +228,8 @@ type Desktop struct {
 	Name    string // user-facing name, such as "a"
 	Machine string // runtime machine name, such as "adf-a"
 	State   string // runtime state, such as "running" or "stopped"
+	// BrowserPort is this computer's loopback port for the desktop's browser control, or 0.
+	BrowserPort int
 }
 
 // WarmTemplate makes sure the template runs as a branch source with its desktop up,
@@ -346,7 +354,7 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 		if mc.Labels[LabelRole] != RoleDesktop || !strings.HasPrefix(mc.Name, DesktopPrefix) {
 			continue
 		}
-		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State})
+		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, BrowserPort: browserPort(mc)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -747,4 +755,86 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 		paused = append(paused, name)
 	}
 	return paused, nil
+}
+
+// EnableBrowserControl restarts Firefox in a running desktop with WebDriver BiDi on, publishes it
+// on a free loopback port of this computer, and returns that port. Connect to
+// ws://127.0.0.1:PORT/session with the header "Host: 127.0.0.1:9222": Firefox refuses any other
+// Host. Calling it again restarts Firefox and keeps the port. If it fails, the desktop is left
+// with a normal Firefox (no remote control).
+func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, error) {
+	m.browserMu.Lock()
+	defer m.browserMu.Unlock()
+	mc, err := m.mustFind(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	if mc.State != "running" {
+		return 0, fmt.Errorf("desktop %q is %s, not running", name, mc.State)
+	}
+	port, err := m.enableBrowserControl(ctx, name, mc)
+	if err != nil {
+		err = fmt.Errorf("browser control in %q: %w", name, err)
+		// Use a fresh context so a cancelled caller still gets a working browser back.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		defer cancel()
+		if rerr := m.restoreNormalBrowser(rctx, mc.Name); rerr != nil {
+			err = fmt.Errorf("%w (and could not restore the normal browser: %v)", err, rerr)
+		}
+		return 0, err
+	}
+	return port, nil
+}
+
+func (m *Manager) enableBrowserControl(ctx context.Context, name string, mc *smolvm.Machine) (int, error) {
+	if _, err := m.RT.Exec(ctx, mc.Name, nil, "sh", "-c", image.BrowserControlScript); err != nil {
+		return 0, fmt.Errorf("start Firefox with remote control: %w", err)
+	}
+	if err := m.waitDesktopReady(ctx, mc.Name); err != nil {
+		return 0, err
+	}
+	if port := browserPort(*mc); port != 0 {
+		return port, nil
+	}
+	// freeLoopbackPort can race with another program, so one failed publish is retried with a new port.
+	var pubErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		port, err := m.FreePort()
+		if err != nil {
+			return 0, fmt.Errorf("find a free port: %w", err)
+		}
+		if pubErr = m.RT.PublishPort(ctx, mc.Name, port, image.BrowserPort); pubErr == nil {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("publish the port: %w", pubErr)
+}
+
+// restoreNormalBrowser starts Firefox without remote control after a failed enable.
+func (m *Manager) restoreNormalBrowser(ctx context.Context, machine string) error {
+	if _, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", image.NormalBrowserScript); err != nil {
+		return fmt.Errorf("restore: %w", err)
+	}
+	return m.waitDesktopReady(ctx, machine)
+}
+
+// browserPort is the loopback port published for a machine's browser control, or 0.
+func browserPort(mc smolvm.Machine) int {
+	for _, p := range mc.PortMappings {
+		if p.Guest == image.BrowserPort && (p.Protocol == "" || p.Protocol == "tcp") {
+			return p.Host
+		}
+	}
+	return 0
+}
+
+// freeLoopbackPort asks the system for a free port on 127.0.0.1. Another program could take it
+// before smolvm does; publishing then fails.
+func freeLoopbackPort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
 }

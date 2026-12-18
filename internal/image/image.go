@@ -33,3 +33,26 @@ i=0
 while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.25; done
 rm -rf /root/.mozilla /root/.config/mozilla /root/.cache/mozilla
 true`
+
+// BrowserPort is where Firefox listens for WebDriver BiDi inside a desktop with browser control.
+const BrowserPort = 9222
+
+// BrowserControlScript restarts Firefox with WebDriver BiDi on BrowserPort and fails unless it
+// listens within 30 seconds. It is run in one desktop on request, never baked into the image:
+// a browser with remote control on tells sites it is automated (navigator.webdriver is true).
+// The page the desktop showed is lost.
+const BrowserControlScript = `pkill -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
+cd /tmp
+DISPLAY=:1 setsid nohup firefox-esr --new-instance --remote-debugging-port 9222 >/tmp/firefox.log 2>&1 </dev/null &
+i=0
+until grep -q "WebDriver BiDi listening" /tmp/firefox.log 2>/dev/null || [ "$i" -ge 120 ]; do i=$((i + 1)); sleep 0.25; done
+grep -q "WebDriver BiDi listening" /tmp/firefox.log`
+
+// NormalBrowserScript undoes a failed BrowserControlScript: it stops any Firefox, then runs
+// desktop-start, which starts only what is missing, so Firefox comes back without remote control.
+const NormalBrowserScript = `pkill -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
+desktop-start`
