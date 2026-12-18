@@ -28,6 +28,8 @@
     <label for="create-name" class="visually-hidden">Name for the new desktop (optional)</label>
     <input id="create-name" placeholder="Name (optional)" autocomplete="off" spellcheck="false"
       pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" title="1 to 40 lowercase letters, digits or dashes">
+    <label for="create-os" class="visually-hidden">Desktop environment</label>
+    <select id="create-os" hidden></select>
     <button type="submit" class="btn primary" id="create-btn">New desktop</button>
   </form>
 </header>
@@ -133,6 +135,7 @@
     <div class="umd">
       <span class="lamp" data-state="off"></span>
       <a class="name"></a>
+      <span class="os-badge" hidden></span>
       <span class="state-text"></span>
       <span class="metrics"></span>
     </div>

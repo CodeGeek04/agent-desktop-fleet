@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -62,6 +63,7 @@ type desktopStats struct {
 type desktopJSON struct {
 	Name  string        `json:"name"`
 	State string        `json:"state"`
+	OS    string        `json:"os"`
 	Stats *desktopStats `json:"stats,omitempty"`
 }
 
@@ -197,7 +199,7 @@ func writeMessage(w http.ResponseWriter, status int, msg string) {
 func writeErr(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, computer.ErrInvalid), errors.Is(err, fleet.ErrInvalidName):
+	case errors.Is(err, computer.ErrInvalid), errors.Is(err, fleet.ErrInvalidName), errors.Is(err, fleet.ErrUnknownOS):
 		status = http.StatusBadRequest
 	case errors.Is(err, fleet.ErrNotFound), smolvm.IsNotFound(err):
 		status = http.StatusNotFound
@@ -230,9 +232,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	catalog := make([]map[string]string, 0, len(image.Catalog))
+	for _, o := range image.Catalog {
+		catalog = append(catalog, map[string]string{"name": o.Name, "summary": o.Summary})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"template":           state,
 		"capacity":           capacity,
+		"templates":          capacity.Templates,
+		"catalog":            catalog,
 		"idle_pause_seconds": int(s.opts.IdlePause.Seconds()),
 		"adf_path":           s.opts.AdfPath,
 		"pause_unsupported":  s.fleet.PauseUnsupported,
@@ -254,7 +262,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	out := []desktopJSON{}
 	s.statsMu.Lock()
 	for _, d := range ds {
-		j := desktopJSON{Name: d.Name, State: d.State}
+		j := desktopJSON{Name: d.Name, State: d.State, OS: d.OS}
 		if st, ok := s.stats[d.Name]; ok && d.State == "running" {
 			j.Stats = &st
 		}
@@ -267,21 +275,27 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		OS   string `json:"os"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		writeMessage(w, http.StatusBadRequest, `send JSON like {"name": "agent-1"}`)
+		writeMessage(w, http.StatusBadRequest, `send JSON like {"name": "agent-1", "os": "debian"}`)
 		return
 	}
 	if err := fleet.ValidateNewName(body.Name); err != nil {
 		writeErr(w, err)
 		return
 	}
-	start := time.Now()
-	err := s.fleet.EnsureTemplate(r.Context(), "")
-	if err == nil {
-		_, err = s.fleet.CreateDesktop(r.Context(), body.Name, "")
+	o, err := fleet.LookupOS(body.OS)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	s.record(body.Name, "create_desktop", "", start, err)
+	start := time.Now()
+	err = s.fleet.EnsureTemplate(r.Context(), o.Name)
+	if err == nil {
+		_, err = s.fleet.CreateDesktop(r.Context(), body.Name, o.Name)
+	}
+	s.record(body.Name, "create_desktop", o.Name, start, err)
 	if err != nil {
 		writeErr(w, err)
 		return
