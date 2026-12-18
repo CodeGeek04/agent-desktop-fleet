@@ -143,12 +143,12 @@ func (s *Server) createDesktop(r *http.Request, name string) (string, error) {
 		return name, err
 	}
 	if name != "" {
-		_, err := s.fleet.CreateDesktop(ctx, name)
+		_, err := s.fleet.CreateDesktop(ctx, name, "")
 		return name, err
 	}
 	for range 3 { // a fresh random name is very unlikely to be taken, but retry if it is
 		name = s.opts.NamePrefix + randomSuffix()
-		_, err := s.fleet.CreateDesktop(ctx, name)
+		_, err := s.fleet.CreateDesktop(ctx, name, "")
 		if !errors.Is(err, fleet.ErrExists) {
 			return name, err
 		}

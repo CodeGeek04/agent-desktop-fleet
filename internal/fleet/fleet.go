@@ -109,8 +109,9 @@ func ValidateName(name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("%w %q: use 1 to 40 lowercase letters, digits or dashes, not starting or ending with a dash", ErrInvalidName, name)
 	}
-	if name == "template" {
-		return fmt.Errorf("%w %q: the name is reserved", ErrInvalidName, name)
+	if name == "template" || strings.HasPrefix(name, "template-") {
+		// "template-ubuntu" would map to the machine adf-template-ubuntu, a template's name.
+		return fmt.Errorf("%w %q: names starting with template are reserved", ErrInvalidName, name)
 	}
 	return nil
 }
@@ -156,6 +157,7 @@ type Desktop struct {
 	Name    string // user-facing name, such as "a"
 	Machine string // runtime machine name, such as "adf-a"
 	State   string // runtime state, such as "running" or "stopped"
+	OS      string // catalog entry, such as "debian" or "ubuntu"
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -170,32 +172,41 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// CreateDesktop branches a new running desktop from the warm template.
-func (m *Manager) CreateDesktop(ctx context.Context, name string) (Desktop, error) {
+// CreateDesktop branches a new running desktop from the warm template of a catalog entry
+// (osName; empty means image.Default).
+func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Desktop, error) {
 	if err := ValidateName(name); err != nil {
 		return Desktop{}, err
 	}
-	machine := DesktopPrefix + name
-	existing, err := m.find(ctx, machine)
+	o, err := lookupOS(osName)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if existing != nil {
-		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
-	}
-	if err := m.checkCapacity(ctx); err != nil {
+	machine, template := DesktopPrefix+name, TemplateFor(o.Name)
+	ms, err := m.RT.List(ctx)
+	if err != nil {
 		return Desktop{}, err
 	}
-	if err := m.WarmTemplate(ctx, image.Default); err != nil {
+	if findIn(ms, machine) != nil {
+		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
+	}
+	need := 1
+	if t := findIn(ms, template); t == nil || t.State != "running" {
+		need = 2 // the template starts as well
+	}
+	if err := m.checkCapacity(ctx, need); err != nil {
+		return Desktop{}, err
+	}
+	if err := m.WarmTemplate(ctx, o.Name); err != nil {
 		return Desktop{}, err
 	}
 	err = m.RT.Branch(ctx, smolvm.BranchOpts{
-		From: TemplateName, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop},
+		From: template, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name},
 	})
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}
-	return Desktop{Name: name, Machine: machine, State: "running"}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
 }
 
 // List returns all desktops sorted by name.
@@ -209,7 +220,7 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 		if mc.Labels[LabelRole] != RoleDesktop || !strings.HasPrefix(mc.Name, DesktopPrefix) {
 			continue
 		}
-		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State})
+		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -249,7 +260,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	switch mc.State {
 	case "running":
 	case "paused":
-		if err := m.checkCapacity(ctx); err != nil {
+		if err := m.checkCapacity(ctx, 1); err != nil {
 			return err
 		}
 		m.logf(ctx, "resuming desktop %q", name)
@@ -258,7 +269,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		}
 		return m.waitDesktopReady(ctx, mc.Name, osOf(*mc).WindowClass)
 	default:
-		if err := m.checkCapacity(ctx); err != nil {
+		if err := m.checkCapacity(ctx, 1); err != nil {
 			return err
 		}
 		m.logf(ctx, "starting desktop %q", name)
@@ -359,7 +370,7 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 	if existing != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
-	if err := m.checkCapacity(ctx); err != nil {
+	if err := m.checkCapacity(ctx, 1); err != nil {
 		return Desktop{}, err
 	}
 	m.logf(ctx, "restoring desktop %q from %s", name, path)
@@ -474,8 +485,18 @@ func isDesktop(mc smolvm.Machine) bool {
 	return mc.Labels[LabelRole] == RoleDesktop && strings.HasPrefix(mc.Name, DesktopPrefix)
 }
 
-// checkCapacity refuses a new or waking desktop that would overload the host.
-func (m *Manager) checkCapacity(ctx context.Context) error {
+// labeledOS is a machine's catalog entry as its label records it. Desktops made before the
+// catalog have no label and are the default entry.
+func labeledOS(mc smolvm.Machine) string {
+	if v := mc.Labels[LabelOS]; v != "" {
+		return v
+	}
+	return image.Default
+}
+
+// checkCapacity refuses a new or waking desktop that would overload the host. need is how
+// many desktop budgets must fit: 2 when a template has to start as well.
+func (m *Manager) checkCapacity(ctx context.Context, need int) error {
 	if m.Limits.MaxRunning > 0 {
 		ms, err := m.RT.List(ctx)
 		if err != nil {
@@ -499,9 +520,14 @@ func (m *Manager) checkCapacity(ctx context.Context) error {
 	if err != nil {
 		return nil // a failed probe must not block work
 	}
-	if hs.AvailableMemBytes < m.Limits.ReserveBytes+m.Limits.DesktopBytes {
-		return fmt.Errorf("%w: %s of memory is available and %s stays reserved for the computer itself, so another desktop (about %s) would overload it; stop or delete desktops you no longer need (list_desktops shows them)",
-			ErrNoCapacity, HumanBytes(hs.AvailableMemBytes), HumanBytes(m.Limits.ReserveBytes), HumanBytes(m.Limits.DesktopBytes))
+	want := int64(need) * m.Limits.DesktopBytes
+	if hs.AvailableMemBytes < m.Limits.ReserveBytes+want {
+		what := fmt.Sprintf("another desktop (about %s)", HumanBytes(want))
+		if need > 1 {
+			what = fmt.Sprintf("another desktop plus starting its template (about %s)", HumanBytes(want))
+		}
+		return fmt.Errorf("%w: %s of memory is available and %s stays reserved for the computer itself, so %s would overload it; stop or delete desktops you no longer need (list_desktops shows them)",
+			ErrNoCapacity, HumanBytes(hs.AvailableMemBytes), HumanBytes(m.Limits.ReserveBytes), what)
 	}
 	return nil
 }

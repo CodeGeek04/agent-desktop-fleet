@@ -78,7 +78,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			for _, name := range args {
 				start := time.Now()
 				err := a.record(name, "create_desktop", "", func() error {
-					_, err := a.fleet.CreateDesktop(cmd.Context(), name)
+					_, err := a.fleet.CreateDesktop(cmd.Context(), name, "")
 					return err
 				})
 				if err != nil {

@@ -85,7 +85,7 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	if err := t.ensureTemplate(ctx); err != nil {
 		return nil, nil, err
 	}
-	if _, err := t.fleet.CreateDesktop(ctx, in.Name); err != nil {
+	if _, err := t.fleet.CreateDesktop(ctx, in.Name, ""); err != nil {
 		return nil, nil, err
 	}
 	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond))

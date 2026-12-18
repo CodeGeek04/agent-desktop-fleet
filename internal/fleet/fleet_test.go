@@ -102,7 +102,7 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("%q should be valid: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "-a", "a-", "A", "a_b", "a.b", "template", strings.Repeat("a", 41), "a b"} {
+	for _, bad := range []string{"", "-a", "a-", "A", "a_b", "a.b", "template", "template-ubuntu", strings.Repeat("a", 41), "a b"} {
 		if err := ValidateName(bad); err == nil {
 			t.Errorf("%q should be invalid", bad)
 		}
@@ -160,15 +160,15 @@ func TestWarmTemplateTimesOut(t *testing.T) {
 func TestCreateDesktopBranchesFromTemplate(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
-	d, err := testManager(rt).CreateDesktop(ctx, "a")
+	d, err := testManager(rt).CreateDesktop(ctx, "a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d != (Desktop{Name: "a", Machine: "adf-a", State: "running"}) {
+	if d != (Desktop{Name: "a", Machine: "adf-a", State: "running", OS: "debian"}) {
 		t.Fatalf("desktop = %+v", d)
 	}
 	got := rt.Calls()
-	if last := got[len(got)-1]; last != "branch adf-template->adf-a adf.role=desktop" {
+	if last := got[len(got)-1]; last != "branch adf-template->adf-a adf.os=debian,adf.role=desktop" {
 		t.Fatalf("last call = %q", last)
 	}
 }
@@ -177,13 +177,13 @@ func TestCreateDesktopRejectsBadAndDuplicateNames(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
 	m := testManager(rt)
-	if _, err := m.CreateDesktop(ctx, "Bad_Name"); err == nil {
+	if _, err := m.CreateDesktop(ctx, "Bad_Name", ""); err == nil {
 		t.Fatal("expected invalid name error")
 	}
-	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a"); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := m.CreateDesktop(ctx, "a", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want already exists", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestListReturnsOnlyDesktopsSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Desktop{{"a", "adf-a", "running"}, {"b", "adf-b", "stopped"}}
+	want := []Desktop{{"a", "adf-a", "running", "debian"}, {"b", "adf-b", "stopped", "debian"}}
 	if !reflect.DeepEqual(ds, want) {
 		t.Fatalf("got %+v, want %+v", ds, want)
 	}
@@ -261,7 +261,7 @@ func TestConcurrentCreatesStartTemplateOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := m.CreateDesktop(ctx, fmt.Sprintf("d%d", i)); err != nil {
+			if _, err := m.CreateDesktop(ctx, fmt.Sprintf("d%d", i), ""); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -322,10 +322,10 @@ func TestErrorsAreTyped(t *testing.T) {
 	if err := m.Delete(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Delete: %v", err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a"); !errors.Is(err, ErrExists) {
+	if _, err := m.CreateDesktop(ctx, "a", ""); !errors.Is(err, ErrExists) {
 		t.Errorf("duplicate CreateDesktop: %v", err)
 	}
 }
@@ -432,7 +432,7 @@ func TestCreateRefusedWhenMemoryIsLow(t *testing.T) {
 	m.Host = func() (host.Stats, error) {
 		return host.Stats{TotalMemBytes: 8 << 30, AvailableMemBytes: 2200 << 20}, nil
 	}
-	_, err := m.CreateDesktop(ctx, "a")
+	_, err := m.CreateDesktop(ctx, "a", "")
 	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "delete") {
 		t.Fatalf("err = %v, want ErrNoCapacity with advice", err)
 	}
@@ -449,7 +449,7 @@ func TestCreateRefusedAtMaxRunning(t *testing.T) {
 	rt.Machines["adf-a"] = desktopMachine("a", "running", time.Now())
 	m := testManager(rt)
 	m.Limits.MaxRunning = 1
-	if _, err := m.CreateDesktop(ctx, "b"); !errors.Is(err, ErrNoCapacity) {
+	if _, err := m.CreateDesktop(ctx, "b", ""); !errors.Is(err, ErrNoCapacity) {
 		t.Fatalf("err = %v, want ErrNoCapacity", err)
 	}
 }
@@ -1047,5 +1047,72 @@ func TestEnsureTemplateSkipsFinalStepsWhenAnotherProcessFinished(t *testing.T) {
 			strings.Contains(c, "> /etc/adf-image-version") || c == "exec adf-template-ubuntu sync" {
 			t.Fatalf("ran a final step after another process finished: %q", c)
 		}
+	}
+}
+
+func TestCreateUbuntuDesktop(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	d, err := testManager(rt).CreateDesktop(ctx, "u", "ubuntu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d != (Desktop{Name: "u", Machine: "adf-u", State: "running", OS: "ubuntu"}) {
+		t.Fatalf("desktop = %+v", d)
+	}
+	got := rt.Calls()
+	if !strings.HasPrefix(got[0], "label adf-template-ubuntu adf.used=") {
+		t.Fatalf("first call = %q, want the template marked in use", got[0])
+	}
+	if last := got[len(got)-1]; last != "branch adf-template-ubuntu->adf-u adf.os=ubuntu,adf.role=desktop" {
+		t.Fatalf("last call = %q", last)
+	}
+}
+
+func TestCreateRejectsUnknownOS(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	_, err := testManager(rt).CreateDesktop(ctx, "a", "windows")
+	if !errors.Is(err, ErrUnknownOS) {
+		t.Fatalf("err = %v, want ErrUnknownOS", err)
+	}
+	if len(rt.Calls()) != 0 {
+		t.Fatalf("calls = %q, want none", rt.Calls())
+	}
+}
+
+func TestCreateNeedsRoomForAStoppedTemplate(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "stopped")
+	m := testManager(rt)
+	// Room for one desktop beyond the reserve, but not for the template as well.
+	m.Host = func() (host.Stats, error) {
+		return host.Stats{TotalMemBytes: 8 << 30, AvailableMemBytes: m.Limits.ReserveBytes + m.Limits.DesktopBytes*3/2}, nil
+	}
+	_, err := m.CreateDesktop(ctx, "u", "ubuntu")
+	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "template") {
+		t.Fatalf("err = %v, want ErrNoCapacity that mentions the template", err)
+	}
+	ubuntuTemplate(rt, "running")
+	if _, err := m.CreateDesktop(ctx, "u", "ubuntu"); err != nil {
+		t.Fatalf("with the template running, room for one desktop is enough: %v", err)
+	}
+}
+
+func TestListReportsEachDesktopsOS(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "old", "running") // made before the catalog: no adf.os label
+	rt.Machines["adf-u"] = &smolvm.Machine{Name: "adf-u", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: "ubuntu"}}
+	ds, err := testManager(rt).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, d := range ds {
+		got[d.Name] = d.OS
+	}
+	if got["old"] != "debian" || got["u"] != "ubuntu" {
+		t.Fatalf("OS by desktop = %v", got)
 	}
 }
