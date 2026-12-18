@@ -21,6 +21,9 @@ type Fake struct {
 	// ExecFunc decides each Exec result. Nil means success with empty output.
 	// It is called without the lock held, so it must be safe for concurrent use.
 	ExecFunc func(name, stdin string, argv []string) ([]byte, error)
+	// StartFunc, if set, runs inside Start (with the fake locked) before it takes effect; a
+	// non-nil error fails the start.
+	StartFunc func(name string, branchable bool) error
 	// StartDelay makes Start take time, like a real boot, so tests can expose races.
 	StartDelay time.Duration
 	// StatsFunc decides each Stats result. Nil returns zero stats.
@@ -95,6 +98,11 @@ func (f *Fake) Start(_ context.Context, name string, branchable bool) error {
 	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.StartFunc != nil {
+		if err := f.StartFunc(name, branchable); err != nil {
+			return err
+		}
+	}
 	m, ok := f.Machines[name]
 	if !ok {
 		return fmt.Errorf("vm not found: %s", name)

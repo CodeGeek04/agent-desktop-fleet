@@ -1496,6 +1496,29 @@ func TestTemplatesIgnoresADesktopAtATemplateName(t *testing.T) {
 	}
 }
 
+func TestCreateDesktopCarriesOnWhenAnotherProcessStartedTheTemplate(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "stopped")
+	rt.StartFunc = func(name string, _ bool) error {
+		// Another adf process started the template at the same moment and won.
+		rt.Machines[name].State, rt.Machines[name].Branchable = "running", true
+		return errors.New("machine is already running")
+	}
+	d, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu")
+	if err != nil || d.OS != "ubuntu" {
+		t.Fatalf("desktop = %+v, err = %v", d, err)
+	}
+}
+
+func TestCreateDesktopFailsWhenTheTemplateDoesNotStart(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "stopped")
+	rt.StartFunc = func(string, bool) error { return errors.New("boom") }
+	if _, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu"); err == nil || !strings.Contains(err.Error(), "start template") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestCreateDesktopWarmsAgainWhenTheTemplateStoppedMeanwhile(t *testing.T) {
 	rt := fleettest.New()
 	ubuntuTemplate(rt, "running")

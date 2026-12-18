@@ -108,6 +108,10 @@ func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) err
 	}
 	m.logf(ctx, "starting template %s (the first start downloads the base image)", t.Name)
 	if err := m.RT.Start(ctx, t.Name, true); err != nil {
+		// Another adf process may have started it at the same moment and won.
+		if now, ferr := m.find(ctx, t.Name); ferr == nil && now != nil && now.State == "running" && now.Branchable {
+			return nil
+		}
 		return fmt.Errorf("start template: %w", err)
 	}
 	return nil
