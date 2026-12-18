@@ -5,7 +5,7 @@ description: Use when a task needs a real browser or computer rather than a plai
 
 # Running adf desktops
 
-adf gives you sandboxed Linux desktops (1280x800, Firefox, Debian) through its MCP tools. Each desktop is an isolated microVM that starts in about a second, so use as many as the task needs and the computer allows. The user watches them all live in the adf console.
+adf gives you sandboxed Linux desktops (1280x800) through its MCP tools: Debian with Firefox by default, or Ubuntu with Google Chrome (`create_desktop` with `os: "ubuntu"`, for example when a site needs Chrome). Chrome on Ubuntu saves downloads to `/home/adf/Downloads`, Firefox on Debian to `/root/Downloads`. Each desktop is an isolated microVM that starts in about a second, so use as many as the task needs and the computer allows. The user watches them all live in the adf console.
 
 If the adf tools (`create_desktop`, `fleet_status` and the rest) are not available, tell the user to install adf from https://github.com/CodeGeek04/agent-desktop-fleet and add `adf mcp` as an MCP server.
 
