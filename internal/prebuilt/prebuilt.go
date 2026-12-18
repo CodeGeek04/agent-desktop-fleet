@@ -14,19 +14,34 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 )
 
 // Repo hosts the image releases.
 const Repo = "CodeGeek04/agent-desktop-fleet"
 
-// Name is the release asset for an image version and CPU architecture (amd64 or arm64).
-func Name(version, arch string) string {
-	return fmt.Sprintf("adf-desktop-v%s-linux-%s.tar.gz", version, arch)
+// Name is the release asset for a catalog entry's image version and CPU architecture (amd64
+// or arm64). The default entry's name has no OS part, as before the catalog existed, so older
+// adf versions still find their images.
+func Name(osName, version, arch string) string {
+	if osName == image.Default {
+		return fmt.Sprintf("adf-desktop-v%s-linux-%s.tar.gz", version, arch)
+	}
+	return fmt.Sprintf("adf-desktop-%s-v%s-linux-%s.tar.gz", osName, version, arch)
+}
+
+// Tag is the GitHub release that holds a catalog entry's image version.
+func Tag(osName, version string) string {
+	if osName == image.Default {
+		return "image-v" + version
+	}
+	return "image-" + osName + "-v" + version
 }
 
 // URL is where that asset is published.
-func URL(version, arch string) string {
-	return fmt.Sprintf("https://github.com/%s/releases/download/image-v%s/%s", Repo, version, Name(version, arch))
+func URL(osName, version, arch string) string {
+	return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", Repo, Tag(osName, version), Name(osName, version, arch))
 }
 
 // Fetcher downloads images into CacheDir.
