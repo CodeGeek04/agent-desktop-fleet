@@ -3,6 +3,7 @@ package image
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,5 +62,19 @@ func TestFirefoxStartsClean(t *testing.T) {
 	}
 	if strings.Contains(ResetBrowserScript, "pkill -f") {
 		t.Error("browser reset must not use pkill -f, which can match its own shell")
+	}
+}
+
+func TestBrowserScriptsMatchConstants(t *testing.T) {
+	if !strings.Contains(BrowserControlScript, "--remote-debugging-port "+strconv.Itoa(BrowserPort)) {
+		t.Errorf("control script does not use port %d", BrowserPort)
+	}
+	for name, s := range map[string]string{"control": BrowserControlScript, "normal": NormalBrowserScript} {
+		if strings.ContainsAny(s, "'`") {
+			t.Errorf("%s script has a single quote or backtick", name)
+		}
+		if !strings.Contains(s, "pkill -KILL -x firefox-esr") {
+			t.Errorf("%s script does not force-kill a stuck Firefox", name)
+		}
 	}
 }
