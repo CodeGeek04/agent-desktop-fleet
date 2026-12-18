@@ -97,6 +97,9 @@ func TestLifecycleArgs(t *testing.T) {
 		{"restore", func(c *Client) error {
 			return c.Restore(ctx, RestoreOpts{From: "/s/a.checkpoint", Name: "adf-b", Labels: map[string]string{"adf.role": "desktop"}})
 		}, []string{"machine", "create", "--error-format", "json", "--name", "adf-b", "--from", "/s/a.checkpoint", "--label", "adf.role=desktop"}},
+		{"set labels", func(c *Client) error {
+			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.os": "ubuntu", "adf.used": "7"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.os=ubuntu", "--label", "adf.used=7"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },

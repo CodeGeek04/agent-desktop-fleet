@@ -44,6 +44,7 @@ type Runtime interface {
 	Resume(ctx context.Context, name string) error
 	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
 	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
+	SetLabels(ctx context.Context, name string, labels map[string]string) error
 }
 
 // Errors callers can test with errors.Is.

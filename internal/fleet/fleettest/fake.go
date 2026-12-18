@@ -231,3 +231,23 @@ func (f *Fake) Restore(_ context.Context, o smolvm.RestoreOpts) error {
 	f.Machines[o.Name] = &smolvm.Machine{Name: o.Name, State: "stopped", Labels: o.Labels}
 	return nil
 }
+
+// SetLabels implements fleet.Runtime. It records "label NAME k=v,...".
+func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(fmt.Sprintf("label %s %s", name, labelString(labels)))
+	m, ok := f.Machines[name]
+	if !ok {
+		return fmt.Errorf("vm not found: %s", name)
+	}
+	merged := make(map[string]string, len(m.Labels)+len(labels))
+	for k, v := range m.Labels {
+		merged[k] = v
+	}
+	for k, v := range labels {
+		merged[k] = v
+	}
+	m.Labels = merged // a new map, so copies List handed out earlier do not change under a reader
+	return nil
+}
