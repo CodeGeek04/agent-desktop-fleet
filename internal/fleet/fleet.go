@@ -191,7 +191,7 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err := ValidateNewName(name); err != nil {
 		return Desktop{}, err
 	}
-	o, err := lookupOS(osName)
+	o, err := LookupOS(osName)
 	if err != nil {
 		return Desktop{}, err
 	}

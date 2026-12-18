@@ -54,22 +54,26 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		Short: "Build and warm a desktop template (the first run takes a few minutes)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			o, err := fleet.LookupOS(initOS)
+			if err != nil {
+				return err
+			}
 			if err := a.setup(); err != nil {
 				return err
 			}
 			start := time.Now()
-			if err := a.fleet.EnsureTemplate(cmd.Context(), initOS); err != nil {
+			if err := a.fleet.EnsureTemplate(cmd.Context(), o.Name); err != nil {
 				return err
 			}
-			if err := a.fleet.WarmTemplate(cmd.Context(), initOS); err != nil {
+			if err := a.fleet.WarmTemplate(cmd.Context(), o.Name); err != nil {
 				return err
 			}
 			hint := "adf create NAME"
-			if initOS != image.Default {
-				hint += " --os " + initOS
+			if o.Name != image.Default {
+				hint += " --os " + o.Name
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s template ready in %s; create desktops with '%s'\n",
-				initOS, time.Since(start).Round(100*time.Millisecond), hint)
+				o.Name, time.Since(start).Round(100*time.Millisecond), hint)
 			return nil
 		},
 	}
@@ -79,29 +83,38 @@ func lifecycleCommands(a *app) []*cobra.Command {
 	create := &cobra.Command{
 		Use:   "create NAME...",
 		Short: "Create running desktops branched from a warm template",
+		Long:  "The first desktop of an OS builds that OS's template, which takes a few minutes; adf init --os NAME does it ahead of time.",
 		Example: `  adf create a b               # two Debian desktops with Firefox
   adf create shop --os ubuntu  # an Ubuntu desktop with Google Chrome`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			o, err := fleet.LookupOS(createOS)
+			if err != nil {
+				return err
+			}
 			if err := a.setup(); err != nil {
 				return err
 			}
+			ensured := false
 			for _, name := range args {
 				start := time.Now()
-				err := a.record(name, "create_desktop", createOS, func() error {
+				err := a.record(name, "create_desktop", o.Name, func() error {
 					if err := fleet.ValidateNewName(name); err != nil {
 						return err
 					}
-					if err := a.fleet.EnsureTemplate(cmd.Context(), createOS); err != nil {
-						return err
+					if !ensured {
+						if err := a.fleet.EnsureTemplate(cmd.Context(), o.Name); err != nil {
+							return err
+						}
+						ensured = true
 					}
-					_, err := a.fleet.CreateDesktop(cmd.Context(), name, createOS)
+					_, err := a.fleet.CreateDesktop(cmd.Context(), name, o.Name)
 					return err
 				})
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s) in %s\n", name, createOS, time.Since(start).Round(10*time.Millisecond))
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s) in %s\n", name, o.Name, time.Since(start).Round(10*time.Millisecond))
 			}
 			return nil
 		},
@@ -225,13 +238,15 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			if c.MoreThatFit >= 0 {
 				fmt.Fprintf(out, "Room for about %d more desktops\n", c.MoreThatFit)
 			}
+			idle, idleErr := idleFromEnv()
+			hasIdle := idleErr == nil && idle > 0
 			if a.fleet.PauseUnsupported != "" {
 				fmt.Fprintf(out, "Pausing is not available here (%s), so idle desktops keep running\n", a.fleet.PauseUnsupported)
-			} else if idle, err := idleFromEnv(); err == nil && idle > 0 {
+			} else if hasIdle {
 				fmt.Fprintf(out, "Idle desktops pause after %s (ADF_IDLE_PAUSE)\n", humanDuration(idle))
 			}
-			if idle, err := idleFromEnv(); err == nil && idle > 0 {
-				fmt.Fprintf(out, "Templates other than %s stop after %s without a new desktop\n", image.Default, humanDuration(idle))
+			if hasIdle {
+				fmt.Fprintf(out, "Templates other than %s stop after %s without a new desktop (ADF_IDLE_PAUSE)\n", image.Default, humanDuration(idle))
 			}
 			return nil
 		},
@@ -260,12 +275,14 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		Short: "List the desktop environments adf can create (choose one with --os)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.setup(); err != nil {
-				return err
+			// The catalog is static, so it prints even when smolvm cannot be listed.
+			var ts []fleet.TemplateStatus
+			err := a.setup()
+			if err == nil {
+				ts, err = a.fleet.Templates(cmd.Context())
 			}
-			ts, err := a.fleet.Templates(cmd.Context())
 			if err != nil {
-				return err
+				fmt.Fprintf(cmd.ErrOrStderr(), "adf: cannot read template states: %v\n", err)
 			}
 			state := map[string]string{}
 			for _, t := range ts {
@@ -278,7 +295,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				if name == image.Default {
 					name += " (default)"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\n", name, o.Summary, state[o.Name])
+				fmt.Fprintf(w, "%s\t%s\t%s\n", name, o.Summary, templateState(err, state[o.Name]))
 			}
 			return w.Flush()
 		},
@@ -290,4 +307,12 @@ func lifecycleCommands(a *app) []*cobra.Command {
 // osFlagHelp is the help text of every --os flag.
 func osFlagHelp() string {
 	return "desktop environment: " + strings.Join(image.Names(), ", ") + " (adf os describes them)"
+}
+
+// templateState is the TEMPLATE column: unknown when the states could not be read.
+func templateState(readErr error, state string) string {
+	if readErr != nil {
+		return "unknown"
+	}
+	return state
 }

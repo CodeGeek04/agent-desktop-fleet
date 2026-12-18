@@ -30,6 +30,8 @@ type Fake struct {
 	StopFunc func(name string, force bool) error
 	// BranchFunc, when set, can make a branch fail: a non-nil error creates nothing.
 	BranchFunc func(o smolvm.BranchOpts) error
+	// ListFunc, when set, can make List fail: a non-nil error returns no machines.
+	ListFunc func() error
 	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
 	SetLabelsFunc func(name string, labels map[string]string) error
 }
@@ -63,6 +65,11 @@ func labelString(labels map[string]string) string {
 func (f *Fake) List(context.Context) ([]smolvm.Machine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ListFunc != nil {
+		if err := f.ListFunc(); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]smolvm.Machine, 0, len(f.Machines))
 	for _, m := range f.Machines {
 		out = append(out, *m)

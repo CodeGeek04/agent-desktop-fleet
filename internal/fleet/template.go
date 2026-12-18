@@ -24,8 +24,9 @@ func TemplateFor(osName string) string {
 	return TemplateName + "-" + osName
 }
 
-// lookupOS resolves a catalog entry; an empty name means image.Default.
-func lookupOS(name string) (image.OS, error) {
+// LookupOS resolves a catalog entry. An empty name means image.Default. An unknown name gives
+// an error that wraps ErrUnknownOS and lists the catalog.
+func LookupOS(name string) (image.OS, error) {
 	o, ok := image.Lookup(name)
 	if !ok {
 		return image.OS{}, fmt.Errorf("%w %q: choose one of %s", ErrUnknownOS, name, strings.Join(image.Names(), ", "))
@@ -115,7 +116,7 @@ func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) err
 // EnsureTemplate creates and provisions a catalog entry's template if needed (osName; empty
 // means image.Default) and leaves it running as a branch source.
 func (m *Manager) EnsureTemplate(ctx context.Context, osName string) error {
-	o, err := lookupOS(osName)
+	o, err := LookupOS(osName)
 	if err != nil {
 		return err
 	}
@@ -245,7 +246,7 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 // WarmTemplate makes sure a catalog entry's template runs as a branch source with its desktop
 // up, so every branch starts with a ready desktop.
 func (m *Manager) WarmTemplate(ctx context.Context, osName string) error {
-	o, err := lookupOS(osName)
+	o, err := LookupOS(osName)
 	if err != nil {
 		return err
 	}
