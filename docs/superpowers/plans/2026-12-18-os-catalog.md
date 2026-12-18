@@ -210,6 +210,20 @@ if ! pgrep -x chrome >/dev/null; then
   fi
   as_adf nohup google-chrome-stable --no-first-run --no-default-browser-check --password-store=basic \
     --hide-crash-restore-bubble --start-maximized about:blank >/tmp/chrome.log 2>&1 &
+  # Give Chrome the keyboard once its window shows. It can map before xfwm4 manages it, and
+  # then nothing has focus, so typed keys would go nowhere.
+  (
+    i=0
+    while [ "$i" -lt 100 ]; do
+      w="$(xdotool search --onlyvisible --class google-chrome 2>/dev/null | head -n 1)"
+      if [ -n "$w" ]; then
+        xdotool windowactivate "$w"
+        break
+      fi
+      i=$((i + 1))
+      sleep 0.1
+    done
+  ) >/dev/null 2>&1 &
 fi
 
 echo "desktop started on DISPLAY=:1 (${GEOMETRY})"
@@ -934,6 +948,7 @@ Replace the `want` list in `TestEnsureTemplateCreatesAndProvisions` with:
 		"exec adf-template sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template sh -c " + image.Debian.ResetBrowser,
 		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-image-version",
+		"exec adf-template sync",
 	}
 ```
 
@@ -1044,6 +1059,7 @@ func TestEnsureUbuntuTemplateFinishesItsPrebuiltImage(t *testing.T) {
 		"exec adf-template-ubuntu sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template-ubuntu sh -c " + image.Ubuntu.ResetBrowser,
 		"exec adf-template-ubuntu sh -c echo " + image.Ubuntu.Version + " > /etc/adf-image-version",
+		"exec adf-template-ubuntu sync",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -1413,6 +1429,9 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 		step{o.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
 		step{"", []string{"sh", "-c", o.ResetBrowser}},
 		step{"", []string{"sh", "-c", "echo " + o.Version + " > /etc/adf-image-version"}},
+		// Flush to disk now: a forced stop (see restartTemplate) loses writes the guest has not synced,
+		// and a template left with an empty desktop-start could not start its desktop.
+		step{"", []string{"sync"}},
 	)
 }
 
@@ -3212,6 +3231,9 @@ func TestUbuntuDesktop(t *testing.T) {
 	// Chrome is up, runs as adf (so its sandbox works), and takes typing.
 	if _, err := m.Exec(ctx, "it-u", "env", "DISPLAY=:1", "xdotool", "search", "--onlyvisible", "--class", "google-chrome"); err != nil {
 		t.Fatalf("no Chrome window: %v", err)
+	}
+	if out, err := m.Exec(ctx, "it-u", "env", "DISPLAY=:1", "xdotool", "getactivewindow", "getwindowname"); err != nil || !strings.Contains(string(out), "Google Chrome") {
+		t.Fatalf("Chrome does not have the keyboard: active window %q, err %v", out, err)
 	}
 	out, err := m.Exec(ctx, "it-u", "ps", "-o", "user=", "-C", "chrome")
 	if err != nil || strings.TrimSpace(string(out)) == "" {
