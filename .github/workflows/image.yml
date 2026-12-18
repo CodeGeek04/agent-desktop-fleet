@@ -1,10 +1,11 @@
 name: Desktop image
 
-# Push a tag such as image-v3 (matching image.Version in internal/image/image.go) to build the
-# desktop image for both architectures and attach it to a GitHub Release.
+# Push a tag to build one catalog entry's desktop image for both architectures and attach it
+# to a GitHub Release: image-vN for Debian (N is image.Debian.Version in
+# internal/image/image.go), image-ubuntu-vN for Ubuntu (image.Ubuntu.Version), and so on.
 on:
   push:
-    tags: ["image-v*"]
+    tags: ["image-v*", "image-*-v*"]
 
 permissions:
   contents: write
@@ -21,11 +22,17 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - name: Build and export
         run: |
-          version="${GITHUB_REF_NAME#image-v}"
-          name="adf-desktop-v${version}-linux-${{ matrix.arch }}.tar"
+          rest="${GITHUB_REF_NAME#image-}"
+          version="${rest##*v}"
+          case "$rest" in
+            v[0-9]*) os=debian; prefix="adf-desktop-v" ;; # image-vN: no OS part (the default entry)
+            *) os="${rest%-v*}"; prefix="adf-desktop-${os}-v" ;;
+          esac
+          test -f "internal/image/${os}/Dockerfile"
+          name="${prefix}${version}-linux-${{ matrix.arch }}.tar"
           docker buildx build --platform "linux/${{ matrix.arch }}" \
             --build-arg "ADF_IMAGE_VERSION=${version}" \
-            --output "type=docker,dest=${name}" internal/image
+            --output "type=docker,dest=${name}" "internal/image/${os}"
           gzip -9 "${name}"
           sha256sum "${name}.gz" > "${name}.gz.sha256"
           ls -la "${name}.gz"
@@ -48,4 +55,4 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" adf-desktop-* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Desktop image ${GITHUB_REF_NAME#image-}" --latest=false \
-            --notes "Prebuilt adf desktop image (Debian trixie, Xvfb, openbox, Firefox ESR, fonts) for linux/amd64 and linux/arm64. adf downloads it automatically."
+            --notes "Prebuilt adf desktop image for linux/amd64 and linux/arm64, built from internal/image at this tag. adf downloads it automatically."
