@@ -80,8 +80,8 @@ func checkTemplateRole(o image.OS, t *smolvm.Machine) error {
 	if o.Name == image.Default || t.Labels[LabelRole] == RoleTemplate {
 		return nil
 	}
-	return fmt.Errorf("machine %s is not an adf template (it may be a desktop named %s); rename or delete it to use %s desktops",
-		t.Name, strings.TrimPrefix(t.Name, DesktopPrefix), o.Name)
+	return fmt.Errorf("machine %s is not an adf template (it may be a desktop named %s); delete it with 'adf rm %s' to use %s desktops",
+		t.Name, strings.TrimPrefix(t.Name, DesktopPrefix), strings.TrimPrefix(t.Name, DesktopPrefix), o.Name)
 }
 
 // ensureBranchSource leaves the template running with --branchable.
@@ -192,8 +192,7 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 		m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
 		m.touchTemplate(ctx, o, name) // a long build must not look idle to another process
 		err := m.runSteps(ctx, name,
-			step{o.Setup, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
-			step{"", []string{"flock", provisionLock, "sh", "/tmp/adf-setup.sh"}},
+			step{o.Setup, []string{"flock", provisionLock, "sh", "-c", "cat > /tmp/adf-setup.sh && sh /tmp/adf-setup.sh"}},
 			step{"", []string{"sh", "-c", "echo " + o.Version + " > /etc/adf-base-version"}},
 		)
 		if err != nil {
@@ -204,12 +203,16 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 		m.logf(ctx, "finishing the %s desktop on this computer (one time, about a minute)", o.Name)
 		m.touchTemplate(ctx, o, name)
 		err := m.runSteps(ctx, name,
-			step{o.Finish, []string{"sh", "-c", "cat > /tmp/adf-finish.sh"}},
-			step{"", []string{"flock", provisionLock, "sh", "/tmp/adf-finish.sh"}},
+			step{o.Finish, []string{"flock", provisionLock, "sh", "-c", "cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh"}},
 		)
 		if err != nil {
 			return fmt.Errorf("finish the %s desktop on this computer (it downloads software, so it needs internet access): %w", o.Name, err)
 		}
+	}
+	// A process that waited on the lock may find another one finished the template meanwhile.
+	// Going on would kill the browser in a template that process may already be using.
+	if m.versionIs(ctx, name, "/etc/adf-image-version", o.Version) {
+		return nil
 	}
 	return m.runSteps(ctx, name,
 		step{o.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},

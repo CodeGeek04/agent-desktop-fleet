@@ -52,9 +52,9 @@ func TestEnsureTemplateCreatesAndProvisions(t *testing.T) {
 		"start adf-template branchable=true",
 		"exec adf-template cat /etc/adf-image-version",
 		"exec adf-template cat /etc/adf-base-version",
-		"exec adf-template sh -c cat > /tmp/adf-setup.sh",
-		"exec adf-template flock /run/adf-provision.lock sh /tmp/adf-setup.sh",
+		"exec adf-template flock /run/adf-provision.lock sh -c cat > /tmp/adf-setup.sh && sh /tmp/adf-setup.sh",
 		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-base-version",
+		"exec adf-template cat /etc/adf-image-version", // another process may have finished meanwhile
 		"exec adf-template sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template sh -c " + image.Debian.ResetBrowser,
 		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-image-version",
@@ -600,7 +600,7 @@ func TestEnsureTemplateFallsBackWhenPrebuiltIsUnavailable(t *testing.T) {
 	}
 	provisioned := false
 	for _, c := range rt.Calls() {
-		if c == "exec adf-template flock /run/adf-provision.lock sh /tmp/adf-setup.sh" {
+		if c == "exec adf-template flock /run/adf-provision.lock sh -c cat > /tmp/adf-setup.sh && sh /tmp/adf-setup.sh" {
 			provisioned = true
 		}
 	}
@@ -829,8 +829,8 @@ func TestEnsureUbuntuTemplateFinishesItsPrebuiltImage(t *testing.T) {
 		"exec adf-template-ubuntu cat /etc/adf-image-version",
 		"exec adf-template-ubuntu cat /etc/adf-base-version",
 		"label adf-template-ubuntu adf.used=NOW", // re-stamped before the finish script
-		"exec adf-template-ubuntu sh -c cat > /tmp/adf-finish.sh",
-		"exec adf-template-ubuntu flock /run/adf-provision.lock sh /tmp/adf-finish.sh",
+		"exec adf-template-ubuntu flock /run/adf-provision.lock sh -c cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh",
+		"exec adf-template-ubuntu cat /etc/adf-image-version", // another process may have finished meanwhile
 		"exec adf-template-ubuntu sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template-ubuntu sh -c " + image.Ubuntu.ResetBrowser,
 		"exec adf-template-ubuntu sh -c echo " + image.Ubuntu.Version + " > /etc/adf-image-version",
@@ -852,7 +852,7 @@ func TestEnsureTemplateRetriesOnlyWhatFailed(t *testing.T) {
 	files := map[string]string{}
 	finishFails := true
 	guestFiles(rt, files, func(cmd string) error {
-		if cmd == "flock /run/adf-provision.lock sh /tmp/adf-finish.sh" && finishFails {
+		if cmd == "flock /run/adf-provision.lock sh -c cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh" && finishFails {
 			return errors.New("exit status 100: could not resolve dl.google.com")
 		}
 		return nil
@@ -874,7 +874,7 @@ func TestEnsureTemplateRetriesOnlyWhatFailed(t *testing.T) {
 		if strings.Contains(c, "adf-setup.sh") {
 			t.Fatalf("setup ran again: %q", rt.Calls()[before:])
 		}
-		if c == "exec adf-template-ubuntu flock /run/adf-provision.lock sh /tmp/adf-finish.sh" {
+		if c == "exec adf-template-ubuntu flock /run/adf-provision.lock sh -c cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh" {
 			finished = true
 		}
 	}
@@ -984,7 +984,7 @@ func TestBlockedUbuntuBuildDoesNotBlockDebian(t *testing.T) {
 	entered := make(chan struct{})
 	var once sync.Once
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
-		if strings.Join(argv, " ") == "flock /run/adf-provision.lock sh /tmp/adf-finish.sh" {
+		if strings.Join(argv, " ") == "flock /run/adf-provision.lock sh -c cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh" {
 			once.Do(func() { close(entered) })
 			<-release
 		}
@@ -1027,5 +1027,25 @@ func TestStartResumesPausedDesktopAndWaitsForItsBrowser(t *testing.T) {
 	}
 	if last := got[len(got)-1]; last != "exec adf-u env DISPLAY=:1 xdotool search --onlyvisible --class google-chrome" {
 		t.Fatalf("last call = %q, want a wait for Chrome", last)
+	}
+}
+
+func TestEnsureTemplateSkipsFinalStepsWhenAnotherProcessFinished(t *testing.T) {
+	rt := fleettest.New()
+	files := map[string]string{"/etc/adf-base-version": image.Ubuntu.Version}
+	guestFiles(rt, files, func(cmd string) error {
+		if strings.Contains(cmd, "adf-finish.sh") {
+			files["/etc/adf-image-version"] = image.Ubuntu.Version // another process finished while we waited
+		}
+		return nil
+	})
+	if err := testManager(rt).EnsureTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.Contains(c, "desktop-start") || strings.Contains(c, image.Ubuntu.ResetBrowser) ||
+			strings.Contains(c, "> /etc/adf-image-version") || c == "exec adf-template-ubuntu sync" {
+			t.Fatalf("ran a final step after another process finished: %q", c)
+		}
 	}
 }
