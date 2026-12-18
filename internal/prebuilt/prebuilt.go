@@ -22,18 +22,19 @@ import (
 const Repo = "CodeGeek04/agent-desktop-fleet"
 
 // Name is the release asset for a catalog entry's image version and CPU architecture (amd64
-// or arm64). The default entry's name has no OS part, as before the catalog existed, so older
-// adf versions still find their images.
+// or arm64). Debian keeps the names from before the catalog, so older adf versions, which only
+// know Debian, still find their images.
 func Name(osName, version, arch string) string {
-	if osName == image.Default {
+	if osName == image.Debian.Name {
 		return fmt.Sprintf("adf-desktop-v%s-linux-%s.tar.gz", version, arch)
 	}
 	return fmt.Sprintf("adf-desktop-%s-v%s-linux-%s.tar.gz", osName, version, arch)
 }
 
-// Tag is the GitHub release that holds a catalog entry's image version.
+// Tag is the GitHub release that holds a catalog entry's image version. Debian keeps the tags
+// from before the catalog, so older adf versions, which only know Debian, still find them.
 func Tag(osName, version string) string {
-	if osName == image.Default {
+	if osName == image.Debian.Name {
 		return "image-v" + version
 	}
 	return "image-" + osName + "-v" + version
