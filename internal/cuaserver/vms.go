@@ -128,6 +128,12 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 		writeDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if body.Name != "" { // check before building a template, which takes minutes the first time
+		if err := fleet.ValidateNewName(body.Name); err != nil {
+			writeFleetErr(w, err)
+			return
+		}
+	}
 	start := time.Now()
 	name, err := s.createDesktop(r, body.Name, osName)
 	s.record(name, "create_desktop", osName, start, err == nil, errText(err))
@@ -140,6 +146,8 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 
 // cuaOS maps the os of a Cua create request to an adf catalog entry. Cua names OS families
 // ("linux", "windows", "macos"); adf also accepts its own entry names, such as "ubuntu".
+// Names match in any case ("Linux", "Ubuntu"), because Cua clients already send "Linux" that
+// way; the other front ends need the exact entry name.
 func cuaOS(requested string) (string, error) {
 	r := strings.ToLower(requested)
 	if r == "" || r == "linux" {

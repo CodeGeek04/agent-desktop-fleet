@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
@@ -121,6 +122,7 @@ func TestCreateVMWithNameAndErrors(t *testing.T) {
 	}{
 		{"POST", "/v1/vms", `{"name":"taken"}`, http.StatusConflict, "already exists"},
 		{"POST", "/v1/vms", `{"os":"windows"}`, http.StatusBadRequest, "adf desktops run Linux"},
+		{"POST", "/v1/vms", `{"os":"windows"}`, http.StatusBadRequest, "debian, ubuntu"},
 		{"POST", "/v1/vms", `{"name":"Bad Name"}`, http.StatusBadRequest, "invalid desktop name"},
 		{"POST", "/v1/vms", `{`, http.StatusBadRequest, "Invalid JSON body"},
 		{"GET", "/v1/vms/missing", "", http.StatusNotFound, "no desktop named"},
@@ -186,6 +188,8 @@ func TestCreateVMChoosesTheOS(t *testing.T) {
 		`{"name":"cua-l","os":"Linux"}`:  "debian",
 		`{"name":"cua-u","os":"ubuntu"}`: "ubuntu",
 		`{"name":"cua-n"}`:               "debian",
+		`{"name":"cua-c","os":"Ubuntu"}`: "ubuntu",
+		`{"os":"ubuntu"}`:                "ubuntu",
 	} {
 		res, out := request(t, ts, "POST", "/v1/vms", bearer, body)
 		if res.StatusCode != http.StatusOK {
@@ -196,9 +200,69 @@ func TestCreateVMChoosesTheOS(t *testing.T) {
 			t.Fatalf("%s: adf.os = %q, VM os = %q; want %q and linux", body, got, v.OS, want)
 		}
 	}
+	found := false
 	for _, e := range rec.all() {
-		if e.Action == "create_desktop" && e.Desktop == "cua-u" && e.Detail != "ubuntu" {
-			t.Fatalf("create event detail = %q, want ubuntu", e.Detail)
+		if e.Action == "create_desktop" && e.Desktop == "cua-u" {
+			found = true
+			if e.Detail != "ubuntu" {
+				t.Fatalf("create event detail = %q, want ubuntu", e.Detail)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("no create_desktop event for cua-u")
+	}
+}
+
+func TestCreateVMChecksTheNameBeforeBuildingATemplate(t *testing.T) {
+	rt := newRuntime()
+	ts, _ := newServer(t, rt, Options{})
+	res, out := request(t, ts, "POST", "/v1/vms", bearer, `{"name":"Bad Name","os":"ubuntu"}`)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d %s, want 400", res.StatusCode, out)
+	}
+	if _, ok := rt.Machines[fleet.TemplateFor("ubuntu")]; ok {
+		t.Fatal("the ubuntu template was built for a request with a bad name")
+	}
+}
+
+func TestCreateVMDoesNotWaitForAnotherOSTemplate(t *testing.T) {
+	rt := newRuntime()
+	tpl := fleet.TemplateFor("ubuntu")
+	release := make(chan struct{})
+	next := rt.ExecFunc
+	rt.ExecFunc = func(name, stdin string, argv []string) ([]byte, error) {
+		if name == tpl {
+			<-release
+		}
+		return next(name, stdin, argv)
+	}
+	ts, _ := newServer(t, rt, Options{})
+	type result struct {
+		status int
+		body   string
+	}
+	post := func(body string) chan result {
+		c := make(chan result, 1)
+		go func() {
+			res, out := request(t, ts, "POST", "/v1/vms", bearer, body)
+			c <- result{res.StatusCode, out}
+		}()
+		return c
+	}
+	ubuntu := post(`{"name":"slow-u","os":"ubuntu"}`)
+	debian := post(`{"name":"fast-d"}`)
+	select {
+	case r := <-debian:
+		if r.status != http.StatusOK {
+			t.Fatalf("debian create: %d %s", r.status, r.body)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("the debian create waited for the ubuntu template build")
+	}
+	close(release)
+	if r := <-ubuntu; r.status != http.StatusOK {
+		t.Fatalf("ubuntu create: %d %s", r.status, r.body)
 	}
 }
