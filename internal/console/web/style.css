@@ -142,7 +142,9 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .wall { --tile: 300px; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 30px 22px; padding: 20px 24px 48px; }
 .wall[data-size="s"] { --tile: 220px; gap: 24px 16px; }
 .wall[data-size="l"] { --tile: 440px; }
-.tile { min-width: 0; }
+.tile { position: relative; min-width: 0; }
+/* The OS sits on the screen's corner so it costs the name and metrics row no width. */
+.tile .os-badge { position: absolute; top: 8px; left: 8px; z-index: 1; pointer-events: none; padding: 1px 8px; border-radius: 999px; background: oklch(0.15 0.007 70 / 0.8); color: var(--text); font: 500 12.5px/1.4 var(--font-label); }
 .screen-link { display: block; border-radius: var(--r-s); text-decoration: none; }
 .screen-link:focus-visible { outline: none; }
 .screen-link:focus-visible .monitor { outline: 2px solid var(--text); outline-offset: 3px; }
@@ -180,7 +182,6 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .umd .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 17px; text-decoration: none; }
 .umd .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .umd .state-text { flex: none; color: var(--muted); font-weight: 500; font-size: 14px; }
-.umd .os-badge { flex: none; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .tile[data-tally="agent"] .state-text { color: var(--amber); }
 .tile[data-tally="human"] .state-text, .tile[data-cond="error"] .state-text { color: var(--red); }
 .metrics { margin-left: auto; display: flex; gap: 12px; min-width: 0; overflow: hidden; color: var(--muted); font: 500 13.5px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
