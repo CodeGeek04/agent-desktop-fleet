@@ -54,7 +54,7 @@ func New(f *fleet.Manager, opts Options) *mcp.Server {
 // computer, run desktops in parallel, let a human take over, and clean up afterwards.
 func instructions() string {
 	return fmt.Sprintf("Sandboxed Linux desktops (%dx%d) for computer use, in these environments (create_desktop's os): %s. Each desktop is an isolated "+
-		"microVM and create_desktop takes about a second. Then use the action tools with the same desktop name; "+
+		"microVM and create_desktop usually takes about a second. Then use the action tools with the same desktop name; "+
 		"coordinates are pixels from the top-left corner and each action returns a screenshot.\n"+
 		"Before creating several desktops, call fleet_status and stay within the room it reports. "+
 		"Give each independent part of a task its own desktop, and if you can run subagents in parallel, "+

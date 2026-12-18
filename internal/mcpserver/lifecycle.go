@@ -23,7 +23,7 @@ type desktopInfo struct {
 
 type createIn struct {
 	Name string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
-	OS   string `json:"os,omitempty" jsonschema:"desktop environment: operating system, desktop and browser"`
+	OS   string `json:"os,omitempty" jsonschema:"which desktop to create (see the tool description); omit for debian"`
 }
 
 // createSchema is create_desktop's input schema: the inferred one, with os limited to the catalog.
@@ -37,6 +37,7 @@ func createSchema() *jsonschema.Schema {
 		names = append(names, n)
 	}
 	s.Properties["os"].Enum = names
+	s.Properties["os"].Description = "which desktop to create (see the tool description); omit for " + image.Default
 	s.Properties["os"].Default = json.RawMessage(strconv.Quote(image.Default))
 	return s
 }
@@ -66,15 +67,16 @@ type nameIn struct {
 func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_desktops",
-		Description: "List all desktops with their state (running or stopped).",
+		Description: "List all desktops with the state (running, paused or stopped) and os of each.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.listDesktops)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "create_desktop",
-		Description: "Create a new running desktop and return a screenshot of it. Each desktop is an isolated microVM. " +
-			"Choose its environment with os: " + catalogText() + ". The first desktop of each os on a machine builds " +
-			"its template, which takes one to two minutes; later calls take about a second.",
+		Description: "Create a new running desktop and return a screenshot of it. Each desktop is an isolated microVM " +
+			"and starts with its browser open. Choose its environment with os: " + catalogText() + ". The first desktop " +
+			"of each os on this computer builds its template, which takes one to two minutes; later creates take about " +
+			"a second, or several seconds if that os has been idle.",
 		InputSchema: createSchema(),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
 	}, recorded(t, "create_desktop", createName, createDetail, t.createDesktop))
@@ -89,7 +91,8 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "fleet_status",
 		Description: "Show this computer's room for desktops: memory and CPU, desktops running, paused and stopped, " +
-			"the limits, and how many more desktops fit now. Check it before creating several desktops.",
+			"the limits, how many more desktops fit now, and each os template's state; a missing template means the " +
+			"first create of that os takes a minute or two. Check it before creating several desktops.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.fleetStatus)
 
@@ -126,6 +129,9 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	// Resolve the OS first so an unknown one fails before any template work.
 	o, err := fleet.LookupOS(in.OS)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := fleet.ValidateNewName(in.Name); err != nil {
 		return nil, nil, err
 	}
 	if err := t.ensureTemplate(ctx, o.Name); err != nil {

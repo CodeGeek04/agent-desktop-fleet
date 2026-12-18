@@ -99,7 +99,7 @@ func images(res *mcp.CallToolResult) [][]byte {
 
 func TestInstructionsGuideAgents(t *testing.T) {
 	got := connect(t, newTestRuntime()).InitializeResult().Instructions
-	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create"} {
+	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create", "ubuntu"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions do not mention %q:\n%s", want, got)
 		}
@@ -533,8 +533,24 @@ func TestCreateDesktopRejectsUnknownOS(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("want a tool error, got %s", text(res))
 	}
+	for _, want := range []string{"debian", "ubuntu"} {
+		if !strings.Contains(text(res), want) {
+			t.Errorf("error does not list %q: %s", want, text(res))
+		}
+	}
 	if _, ok := rt.Machines["adf-w"]; ok {
 		t.Fatal("no desktop may be created for an unknown OS")
+	}
+}
+
+func TestCreateDesktopChecksNameBeforeBuildingTemplate(t *testing.T) {
+	rt := newTestRuntime() // no Ubuntu template
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "Bad Name", "os": "ubuntu"})
+	if !res.IsError {
+		t.Fatalf("want a tool error, got %s", text(res))
+	}
+	if _, ok := rt.Machines[fleet.TemplateFor("ubuntu")]; ok {
+		t.Fatal("a bad name must fail before any template is built")
 	}
 }
 
@@ -548,6 +564,9 @@ func TestCreateDesktopSchemaListsTheCatalog(t *testing.T) {
 			continue
 		}
 		b, _ := json.Marshal(tool.InputSchema)
+		if !strings.Contains(string(b), `"default":"debian"`) {
+			t.Errorf("schema has no default: %s", b)
+		}
 		if !strings.Contains(string(b), `"enum":["debian","ubuntu"]`) {
 			t.Errorf("schema = %s", b)
 		}
@@ -577,20 +596,30 @@ func TestCreateDesktopDoesNotWaitForAnotherOSTemplateBuild(t *testing.T) {
 		return next(machine, stdin, argv)
 	}
 	cs := connect(t, rt)
-	done := make(chan *mcp.CallToolResult, 1)
-	go func() { done <- call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu"}) }()
+	type outcome struct {
+		res *mcp.CallToolResult
+		err error
+	}
+	create := func(args map[string]any) chan outcome {
+		c := make(chan outcome, 1)
+		go func() {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_desktop", Arguments: args})
+			c <- outcome{res, err}
+		}()
+		return c
+	}
+	done := create(map[string]any{"name": "u", "os": "ubuntu"})
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		close(release)
 		t.Fatal("the Ubuntu build never started")
 	}
-	deb := make(chan *mcp.CallToolResult, 1)
-	go func() { deb <- call(t, cs, "create_desktop", map[string]any{"name": "d"}) }()
+	deb := create(map[string]any{"name": "d"})
 	select {
-	case res := <-deb:
-		if res.IsError {
-			t.Errorf("debian create: %s", text(res))
+	case o := <-deb:
+		if o.err != nil || o.res.IsError {
+			t.Errorf("debian create: %v %v", o.err, o.res)
 		}
 	case <-time.After(2 * time.Second):
 		close(release)
@@ -598,7 +627,10 @@ func TestCreateDesktopDoesNotWaitForAnotherOSTemplateBuild(t *testing.T) {
 	}
 	close(release)
 	select {
-	case <-done:
+	case o := <-done:
+		if o.err != nil || o.res.IsError {
+			t.Errorf("ubuntu create: %v %v", o.err, o.res)
+		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the Ubuntu create never finished")
 	}
