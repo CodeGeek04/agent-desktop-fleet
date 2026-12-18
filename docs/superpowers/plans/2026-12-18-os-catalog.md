@@ -3162,7 +3162,7 @@ c) Add `"github.com/CodeGeek04/agent-desktop-fleet/internal/image"` to the impor
 a) In `Server`, replace the two `ensure` fields with:
 
 ```go
-	ensureMu sync.Mutex      // held while a template is checked, which can take minutes the first time
+	ensureMu sync.Mutex      // guards ensured
 	ensured  map[string]bool // templates provisioned during this process's lifetime, by catalog entry
 ```
 
@@ -3172,16 +3172,21 @@ c) Replace `ensureTemplate` with:
 
 ```go
 // ensureTemplate provisions a catalog entry's template once per process; later calls are free.
+// ensureMu guards only the ensured map: the fleet serializes work on each template, so a slow
+// first build of one OS must not hold up creates of another.
 func (s *Server) ensureTemplate(ctx context.Context, osName string) error {
 	s.ensureMu.Lock()
-	defer s.ensureMu.Unlock()
-	if s.ensured[osName] {
+	done := s.ensured[osName]
+	s.ensureMu.Unlock()
+	if done {
 		return nil
 	}
 	if err := s.fleet.EnsureTemplate(ctx, osName); err != nil {
 		return err
 	}
+	s.ensureMu.Lock()
 	s.ensured[osName] = true
+	s.ensureMu.Unlock()
 	return nil
 }
 ```
