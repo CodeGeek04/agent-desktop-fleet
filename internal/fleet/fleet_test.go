@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -983,6 +984,7 @@ func TestEnsureUbuntuTemplateFinishesItsPrebuiltImage(t *testing.T) {
 		"label adf-template-ubuntu adf.used=NOW", // re-stamped before the finish script
 		"exec adf-template-ubuntu flock /run/adf-provision.lock sh -c cat > /tmp/adf-finish.sh && sh /tmp/adf-finish.sh",
 		"exec adf-template-ubuntu cat /etc/adf-image-version", // another process may have finished meanwhile
+		"label adf-template-ubuntu adf.used=NOW",
 		"exec adf-template-ubuntu sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template-ubuntu sh -c " + image.Ubuntu.ResetBrowser,
 		"exec adf-template-ubuntu sh -c echo " + image.Ubuntu.Version + " > /etc/adf-image-version",
@@ -1305,6 +1307,9 @@ func TestStopIdleTemplates(t *testing.T) {
 		{"never marked", "", "running", 10 * time.Minute, true},
 		{"already stopped", "1", "stopped", 10 * time.Minute, false},
 		{"turned off", "1", "running", 0, false},
+		{"unreadable label", "abc", "running", 10 * time.Minute, true},
+		{"label in the future", strconv.FormatInt(now.Add(time.Hour).Unix(), 10), "running", 10 * time.Minute, true},
+		{"exactly idle", strconv.FormatInt(now.Add(-10*time.Minute).Unix(), 10), "running", 10 * time.Minute, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1324,7 +1329,7 @@ func TestStopIdleTemplates(t *testing.T) {
 			wantCalls := []string(nil)
 			wantStopped := []string(nil)
 			if c.wantStop {
-				wantCalls, wantStopped = []string{"stop adf-template-ubuntu"}, []string{"ubuntu"}
+				wantCalls, wantStopped = []string{"exec adf-template-ubuntu flock -n " + provisionLock + " true", "stop adf-template-ubuntu"}, []string{"ubuntu"}
 			}
 			if !reflect.DeepEqual(rt.Calls(), wantCalls) || !reflect.DeepEqual(stopped, wantStopped) {
 				t.Fatalf("calls = %q, stopped = %q; want %q, %q", rt.Calls(), stopped, wantCalls, wantStopped)
@@ -1341,5 +1346,169 @@ func TestStopIdleTemplatesLeavesDesktopsAlone(t *testing.T) {
 	stopped, err := testManager(rt).StopIdleTemplates(ctx, time.Minute, time.Now())
 	if err != nil || len(stopped) != 0 || len(rt.Calls()) != 0 {
 		t.Fatalf("stopped = %q, calls = %q, err = %v", stopped, rt.Calls(), err)
+	}
+}
+
+func TestStopIdleTemplatesLeavesATemplateBeingBuilt(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var inSetup atomic.Bool
+	rt.ExecFunc = func(name, stdin string, argv []string) ([]byte, error) {
+		switch {
+		case len(argv) > 2 && argv[0] == "flock" && argv[1] == "-n":
+			if inSetup.Load() {
+				return nil, errors.New("lock held")
+			}
+		case len(argv) > 1 && argv[0] == "flock" && argv[1] == provisionLock && strings.Contains(strings.Join(argv, " "), "adf-setup.sh"):
+			inSetup.Store(true)
+			close(entered)
+			<-release
+			inSetup.Store(false)
+		}
+		return nil, nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- testManager(rt).EnsureTemplate(ctx, "ubuntu") }()
+	<-entered
+	stopped, err := testManager(rt).StopIdleTemplates(ctx, time.Minute, time.Now().Add(2*time.Minute))
+	close(release)
+	if berr := <-done; berr != nil {
+		t.Fatal(berr)
+	}
+	if err != nil || len(stopped) != 0 {
+		t.Fatalf("stopped = %q, err = %v", stopped, err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "stop ") {
+			t.Fatalf("a template being built was stopped: %q", rt.Calls())
+		}
+	}
+}
+
+func TestStopIdleTemplatesSkipsATemplateInUseInThisProcess(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	m := testManager(rt)
+	lock := m.templateLock(TemplateFor("ubuntu"))
+	lock.Lock()
+	defer lock.Unlock()
+	stopped, err := m.StopIdleTemplates(ctx, time.Minute, time.Now().Add(time.Hour))
+	if err != nil || len(stopped) != 0 || len(rt.Calls()) != 0 {
+		t.Fatalf("stopped = %q, calls = %q, err = %v", stopped, rt.Calls(), err)
+	}
+}
+
+func TestStopIdleTemplatesStopFailure(t *testing.T) {
+	t.Run("still running is logged", func(t *testing.T) {
+		rt := fleettest.New()
+		ubuntuTemplate(rt, "running")
+		rt.StopFunc = func(string, bool) error { return errors.New("boom") }
+		var log strings.Builder
+		m := testManager(rt)
+		m.Log = &log
+		stopped, err := m.StopIdleTemplates(ctx, time.Minute, time.Now().Add(time.Hour))
+		if err != nil || len(stopped) != 0 || !strings.Contains(log.String(), "could not stop the ubuntu template") {
+			t.Fatalf("stopped = %q, err = %v, log = %q", stopped, err, log.String())
+		}
+		for _, c := range rt.Calls() {
+			if strings.HasPrefix(c, "force-stop") {
+				t.Fatalf("force stop used: %q", rt.Calls())
+			}
+		}
+	})
+	t.Run("stopped by someone else is quiet", func(t *testing.T) {
+		rt := fleettest.New()
+		ubuntuTemplate(rt, "running")
+		rt.StopFunc = func(name string, _ bool) error {
+			rt.Machines[name].State = "stopped" // another process got there first
+			return errors.New("already stopped")
+		}
+		var log strings.Builder
+		m := testManager(rt)
+		m.Log = &log
+		stopped, err := m.StopIdleTemplates(ctx, time.Minute, time.Now().Add(time.Hour))
+		if err != nil || len(stopped) != 0 || strings.Contains(log.String(), "could not stop") {
+			t.Fatalf("stopped = %q, err = %v, log = %q", stopped, err, log.String())
+		}
+	})
+}
+
+func TestStopIdleTemplatesLogsHowLongItWasIdle(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	now := time.Now()
+	rt.Machines["adf-template-ubuntu"].Labels[LabelUsed] = strconv.FormatInt(now.Add(-20*time.Minute).Unix(), 10)
+	var log strings.Builder
+	m := testManager(rt)
+	m.Log = &log
+	if _, err := m.StopIdleTemplates(ctx, 10*time.Minute, now); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "idle for 20m") {
+		t.Fatalf("log = %q", log.String())
+	}
+}
+
+func TestTemplatesIgnoresADesktopAtATemplateName(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+	ts, err := testManager(rt).Templates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ts {
+		if s.OS == "ubuntu" && s.State != "missing" {
+			t.Fatalf("ubuntu = %+v, want missing", s)
+		}
+	}
+}
+
+func TestCreateDesktopWarmsAgainWhenTheTemplateStoppedMeanwhile(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	fails := 1
+	rt.BranchFunc = func(o smolvm.BranchOpts) error {
+		if fails > 0 {
+			fails--
+			rt.Machines[o.From].State = "stopped" // the idle loop of another process got in
+			return errors.New("template is not running")
+		}
+		return nil
+	}
+	d, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu")
+	if err != nil || d.OS != "ubuntu" {
+		t.Fatalf("desktop = %+v, err = %v", d, err)
+	}
+	if rt.Machines["adf-template-ubuntu"].State != "running" {
+		t.Fatal("the template was not started again")
+	}
+	n := 0
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "branch ") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("branch attempts = %d, want 2: %q", n, rt.Calls())
+	}
+}
+
+func TestCreateDesktopDoesNotRetryWhenTheTemplateIsStillRunning(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	rt.BranchFunc = func(smolvm.BranchOpts) error { return errors.New("disk full") }
+	if _, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu"); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("err = %v", err)
+	}
+	n := 0
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "branch ") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("branch attempts = %d, want 1", n)
 	}
 }

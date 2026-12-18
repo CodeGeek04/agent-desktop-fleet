@@ -28,6 +28,8 @@ type Fake struct {
 	// StopFunc, when set, can make a stop fail: a non-nil error leaves the machine running.
 	// force tells a ForceStop from a Stop.
 	StopFunc func(name string, force bool) error
+	// BranchFunc, when set, can make a branch fail: a non-nil error creates nothing.
+	BranchFunc func(o smolvm.BranchOpts) error
 	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
 	SetLabelsFunc func(name string, labels map[string]string) error
 }
@@ -99,6 +101,11 @@ func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record(fmt.Sprintf("branch %s->%s %s", o.From, o.Name, labelString(o.Labels)))
+	if f.BranchFunc != nil {
+		if err := f.BranchFunc(o); err != nil {
+			return err
+		}
+	}
 	if _, ok := f.Machines[o.Name]; ok {
 		return fmt.Errorf("machine %s already exists", o.Name)
 	}

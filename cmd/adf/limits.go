@@ -39,7 +39,8 @@ func limitsFromEnv(l fleet.Limits) (fleet.Limits, error) {
 }
 
 // idleFromEnv returns how long a desktop may sit idle before it is paused (ADF_IDLE_PAUSE,
-// a duration such as 10m; 0 turns pausing off).
+// a duration such as 10m; 0 turns pausing off). The same time also stops the templates other
+// than Debian's that no new desktop has used.
 func idleFromEnv() (time.Duration, error) {
 	raw := os.Getenv("ADF_IDLE_PAUSE")
 	if raw == "" {
@@ -69,13 +70,19 @@ func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle t
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if logPath != "" {
-				last, _ := activity.LastActive(logPath)
-				_, _ = f.PauseIdle(ctx, last, idle, time.Now())
-			}
-			_, _ = f.StopIdleTemplates(ctx, idle, time.Now())
+			idleTick(ctx, f, logPath, idle, time.Now())
 		}
 	}
+}
+
+// idleTick is one pass of runIdlePauser: it pauses idle desktops (only when there is an
+// activity log) and stops idle templates other than the default.
+func idleTick(ctx context.Context, f *fleet.Manager, logPath string, idle time.Duration, now time.Time) {
+	if logPath != "" {
+		last, _ := activity.LastActive(logPath)
+		_, _ = f.PauseIdle(ctx, last, idle, now)
+	}
+	_, _ = f.StopIdleTemplates(ctx, idle, now)
 }
 
 // humanDuration prints whole minutes as "10 min" and anything else as Go does ("45s").

@@ -213,9 +213,19 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err := m.WarmTemplate(ctx, o.Name); err != nil {
 		return Desktop{}, err
 	}
-	err = m.RT.Branch(ctx, smolvm.BranchOpts{
+	branch := smolvm.BranchOpts{
 		From: template, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name},
-	})
+	}
+	err = m.RT.Branch(ctx, branch)
+	if err != nil {
+		// Another process's idle loop may have stopped the template just after WarmTemplate.
+		if t, ferr := m.find(ctx, template); ferr == nil && t != nil && t.State != "running" {
+			if werr := m.WarmTemplate(ctx, o.Name); werr != nil {
+				return Desktop{}, werr
+			}
+			err = m.RT.Branch(ctx, branch)
+		}
+	}
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}

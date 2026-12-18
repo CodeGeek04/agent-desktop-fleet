@@ -231,6 +231,7 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 	if m.versionIs(ctx, name, "/etc/adf-image-version", o.Version) {
 		return nil
 	}
+	m.touchTemplate(ctx, o, name) // the last steps are quick, but keep the stamp fresh
 	return m.runSteps(ctx, name,
 		step{o.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
 		step{"", []string{"sh", "-c", o.ResetBrowser}},
@@ -357,11 +358,14 @@ func (m *Manager) Templates(ctx context.Context) ([]TemplateStatus, error) {
 	return templatesIn(ms), nil
 }
 
+// templatesIn reports each entry's template. A machine at a non-default template's name that
+// is not a template (a desktop named template-ubuntu, made before such names were reserved)
+// does not count: the entry is missing.
 func templatesIn(ms []smolvm.Machine) []TemplateStatus {
 	out := make([]TemplateStatus, 0, len(image.Catalog))
 	for _, o := range image.Catalog {
 		st := TemplateStatus{OS: o.Name, State: "missing"}
-		if t := findIn(ms, TemplateFor(o.Name)); t != nil {
+		if t := findIn(ms, TemplateFor(o.Name)); t != nil && checkTemplateRole(o, t) == nil {
 			st.State = t.State
 		}
 		out = append(out, st)
@@ -373,6 +377,8 @@ func templatesIn(ms []smolvm.Machine) []TemplateStatus {
 // create has used for idle, and reports those entries. The default template keeps running, so
 // most creates stay fast. Desktops branched from a template keep running when it stops; the
 // next create from it starts it again, which takes a few seconds more. idle 0 does nothing.
+// A template whose lock is held (a create or build in this process) or whose provisioning
+// lock is held in the guest (a build in another process) is in use and is left alone.
 func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now time.Time) ([]string, error) {
 	if idle <= 0 {
 		return nil, nil
@@ -387,21 +393,61 @@ func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now
 		if o.Name == image.Default || !templateIdle(findIn(ms, name), idle, now) {
 			continue
 		}
-		lock := m.templateLock(name)
-		lock.Lock()
-		// Read the template again: a create, possibly in another adf process, may have just used it.
-		t, err := m.find(ctx, name)
-		if err == nil && templateIdle(t, idle, now) {
-			m.logf(ctx, "stopping the idle %s template (no new desktop for %s)", o.Name, idle)
-			if err := m.RT.Stop(ctx, name); err != nil {
-				m.logf(ctx, "could not stop the %s template: %v", o.Name, err)
-			} else {
-				stopped = append(stopped, o.Name)
-			}
+		if m.stopIfIdle(ctx, o.Name, name, idle, now) {
+			stopped = append(stopped, o.Name)
 		}
-		lock.Unlock()
 	}
 	return stopped, nil
+}
+
+// stopIfIdle stops one template if, read again under its lock, it is still idle and not being
+// built. It reports whether this call stopped it.
+func (m *Manager) stopIfIdle(ctx context.Context, osName, name string, idle time.Duration, now time.Time) bool {
+	lock := m.templateLock(name)
+	if !lock.TryLock() {
+		return false // in use in this process; do not stall the loop behind a build
+	}
+	defer lock.Unlock()
+	// Read the template again: a create, possibly in another adf process, may have just used it.
+	t, err := m.find(ctx, name)
+	if err != nil || !templateIdle(t, idle, now) {
+		return false
+	}
+	// Another process may be building the template: its stamp only covers one step. The build
+	// holds provisionLock in the guest, so a failed probe means leave it.
+	if _, err := m.RT.Exec(ctx, name, nil, "flock", "-n", provisionLock, "true"); err != nil {
+		return false
+	}
+	how := "no record of use"
+	if used, ok := templateUsed(t, now); ok {
+		how = "idle for " + now.Sub(used).Round(time.Second).String()
+	}
+	m.logf(ctx, "stopping the %s template (%s, limit %s)", osName, how, idle)
+	if err := m.RT.Stop(ctx, name); err != nil {
+		if t2, ferr := m.find(ctx, name); ferr == nil && (t2 == nil || t2.State != "running") {
+			return false // another process stopped it first
+		}
+		m.logf(ctx, "could not stop the %s template: %v", osName, err)
+		return false
+	}
+	return true
+}
+
+// clockSkew is how far in the future an adf.used stamp may be before it is not believed.
+const clockSkew = time.Minute
+
+// templateUsed returns when t was last used, if its adf.used label holds a usable time: a
+// number that is not more than clockSkew after now.
+func templateUsed(t *smolvm.Machine, now time.Time) (time.Time, bool) {
+	secs, err := strconv.ParseInt(t.Labels[LabelUsed], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	used := time.Unix(secs, 0)
+	if used.After(now.Add(clockSkew)) {
+		return time.Time{}, false
+	}
+	return used, true
 }
 
 // templateIdle reports whether t is a running template last used at least idle before now. A
@@ -411,6 +457,6 @@ func templateIdle(t *smolvm.Machine, idle time.Duration, now time.Time) bool {
 	if t == nil || t.State != "running" || t.Labels[LabelRole] != RoleTemplate {
 		return false
 	}
-	used, err := strconv.ParseInt(t.Labels[LabelUsed], 10, 64)
-	return err != nil || now.Sub(time.Unix(used, 0)) >= idle
+	used, ok := templateUsed(t, now)
+	return !ok || now.Sub(used) >= idle
 }
