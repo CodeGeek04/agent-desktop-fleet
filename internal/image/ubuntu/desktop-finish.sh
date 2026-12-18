@@ -6,7 +6,11 @@ set -eu
 
 export DEBIAN_FRONTEND=noninteractive
 install -d -m 755 /etc/apt/keyrings
-curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor --yes -o /etc/apt/keyrings/google-chrome.gpg
+# Download to a temp file first, so a failed or cut-off download never overwrites a good keyring.
+key="$(mktemp)"
+curl -fsSL -o "$key" https://dl.google.com/linux/linux_signing_key.pub
+gpg --dearmor --yes -o /etc/apt/keyrings/google-chrome.gpg "$key"
+rm -f "$key"
 arch="$(dpkg --print-architecture)"
 echo "deb [arch=${arch} signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
   > /etc/apt/sources.list.d/google-chrome.list
@@ -15,8 +19,10 @@ apt-get install -y -qq --no-install-recommends google-chrome-stable >/dev/null
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
-# A blank start page and no first-run, sign-in, sync, default-browser, promotion, Privacy
-# Sandbox, password or autofill prompts, matching the Debian desktop's Firefox policies.
+# Policies that cover the sign-in, sync, default-browser, promotion, Privacy Sandbox, password,
+# autofill and search engine choice prompts, and set a blank start page, matching the Debian
+# desktop's Firefox policies. (The first-run dialog is handled by the --no-first-run flag in
+# desktop-start.sh.)
 mkdir -p /etc/opt/chrome/policies/managed
 cat > /etc/opt/chrome/policies/managed/adf.json <<'EOF'
 {
@@ -32,11 +38,13 @@ cat > /etc/opt/chrome/policies/managed/adf.json <<'EOF'
   "BackgroundModeEnabled": false,
   "BookmarkBarEnabled": false,
   "ShowHomeButton": false,
-  "HomepageLocation": "about:blank",
   "HomepageIsNewTabPage": false,
   "NewTabPageLocation": "about:blank",
   "RestoreOnStartup": 4,
-  "RestoreOnStartupURLs": ["about:blank"]
+  "RestoreOnStartupURLs": ["about:blank"],
+  "DefaultSearchProviderEnabled": true,
+  "DefaultSearchProviderName": "Google",
+  "DefaultSearchProviderSearchURL": "https://www.google.com/search?q={searchTerms}"
 }
 EOF
 echo "Google Chrome installed"
