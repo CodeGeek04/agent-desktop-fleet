@@ -207,7 +207,7 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 		return nil
 	}
 	if !m.versionIs(ctx, name, "/etc/adf-base-version", o.Version) {
-		m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
+		m.logf(ctx, "installing desktop packages (one time, a few minutes)")
 		m.touchTemplate(ctx, o, name) // a long build must not look idle to another process
 		err := m.runSteps(ctx, name,
 			step{o.Setup, []string{"flock", provisionLock, "sh", "-c", "cat > /tmp/adf-setup.sh && sh /tmp/adf-setup.sh"}},

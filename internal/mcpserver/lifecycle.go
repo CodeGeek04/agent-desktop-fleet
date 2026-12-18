@@ -75,7 +75,7 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 		Name: "create_desktop",
 		Description: "Create a new running desktop and return a screenshot of it. Each desktop is an isolated microVM " +
 			"and starts with its browser open. Choose its environment with os: " + catalogText() + ". The first desktop " +
-			"of each os on this computer builds its template, which takes one to two minutes; later creates take about " +
+			"of each os on this computer builds its template, which takes a few minutes; later creates take about " +
 			"a second, or several seconds if that os has been idle.",
 		InputSchema: createSchema(),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
@@ -92,7 +92,7 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 		Name: "fleet_status",
 		Description: "Show this computer's room for desktops: memory and CPU, desktops running, paused and stopped, " +
 			"the limits, how many more desktops fit now, and each os template's state; a missing template means the " +
-			"first create of that os takes a minute or two. Check it before creating several desktops.",
+			"first create of that os takes a few minutes. Check it before creating several desktops.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.fleetStatus)
 

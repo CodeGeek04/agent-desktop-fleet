@@ -584,7 +584,7 @@ $("create-form").addEventListener("submit", async (ev) => {
   const os = $("create-os").value || undefined;
   const tpl = ((state.status && state.status.templates) || []).find((t) => t.os === os);
   if (tpl && tpl.state === "missing") {
-    toast(`Creating ${name}. The first ${os} desktop builds its template, which takes a minute or two.`);
+    toast(`Creating ${name}. The first ${os} desktop builds its template, which takes a few minutes.`);
   } else if (tpl && tpl.state !== "running") {
     toast(`Creating ${name}. The ${os} template starts first, which takes a few seconds.`);
   }
