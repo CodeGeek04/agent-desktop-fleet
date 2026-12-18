@@ -399,10 +399,10 @@ func TestCatalog(t *testing.T) {
 		if !strings.Contains(o.Start, "Xvfb "+Display+" ") || !strings.Contains(o.Start, geometry) {
 			t.Errorf("%s: the start script must run Xvfb on %s with the default geometry %dx%d", o.Name, Display, Width, Height)
 		}
-		if strings.Contains(o.Start, "pgrep -f") {
+		if strings.Contains(commands(o.Start), "pgrep -f") {
 			t.Errorf("%s: the start script must match processes by name (pgrep -x), not by command line", o.Name)
 		}
-		if strings.Contains(o.ResetBrowser, "pkill -f") {
+		if strings.Contains(commands(o.ResetBrowser), "pkill -f") {
 			t.Errorf("%s: the browser reset must not use pkill -f, which can match its own shell", o.Name)
 		}
 		if got, ok := Lookup(o.Name); !ok || got.Name != o.Name {
@@ -418,6 +418,18 @@ func TestCatalog(t *testing.T) {
 	if got := strings.Join(Names(), ","); got != "debian,ubuntu" {
 		t.Errorf("Names() = %q", got)
 	}
+}
+
+// commands returns script without its comment lines, so checks for flags and commands do not
+// match the prose that explains them.
+func commands(script string) string {
+	var out []string
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // heredoc returns the body of the heredoc that starts right after marker.
@@ -474,7 +486,7 @@ func TestUbuntuDesktop(t *testing.T) {
 			t.Errorf("setup script does not install %s", pkg)
 		}
 	}
-	if strings.Contains(Ubuntu.Setup, "google-chrome") {
+	if strings.Contains(commands(Ubuntu.Setup), "google-chrome") {
 		t.Error("Chrome must not be in the published image; install it in the finish script")
 	}
 	if !strings.Contains(Ubuntu.Finish, "google-chrome-stable") {
@@ -506,7 +518,7 @@ func TestUbuntuDesktop(t *testing.T) {
 			t.Errorf("start script is missing %q", want)
 		}
 	}
-	if strings.Contains(Ubuntu.Start, "--no-sandbox") {
+	if strings.Contains(commands(Ubuntu.Start), "--no-sandbox") {
 		t.Error("Chrome must keep its sandbox: --no-sandbox shows a warning bar in every screenshot")
 	}
 	if !strings.Contains(Ubuntu.ResetBrowser, "/home/adf/.config/google-chrome") {
