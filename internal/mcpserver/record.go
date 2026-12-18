@@ -15,24 +15,53 @@ func recorded[In, Out any](t *tools, action string, desktop func(In) string, det
 	return recordedUnless(t, action, desktop, detail, nil, h)
 }
 
-// recordedUnless is recorded, except that a call for which skip returns true is run as usual
-// but left out of the activity log, errors included. A nil skip records every call. Because
-// the idle pauser reads only the log, a skipped call also does not count as activity.
-func recordedUnless[In, Out any](t *tools, action string, desktop func(In) string, detail func(In) string, skip func(In) bool, h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
+// quietInterval is the least time between quiet marks for one desktop in this process.
+var quietInterval = 30 * time.Second
+
+// quietMark reports whether a quiet call on desktop should leave its activity mark now, and
+// remembers the time if so. Quiet calls can come once a second; the mark only has to be fresh
+// enough for the idle pauser, so one every quietInterval is plenty.
+func (t *tools) quietMark(desktop string, now time.Time) bool {
+	t.quietMu.Lock()
+	defer t.quietMu.Unlock()
+	if last, ok := t.quietAt[desktop]; ok && now.Sub(last) < quietInterval {
+		return false
+	}
+	if t.quietAt == nil {
+		t.quietAt = map[string]time.Time{}
+	}
+	t.quietAt[desktop] = now
+	return true
+}
+
+// recordedUnless is recorded, except that a call for which quiet returns true is not shown in
+// the activity feed. It leaves a bare event marked Quiet (no detail, no error text), at most
+// one per desktop every quietInterval: activity.LastActive counts it, so the idle pauser sees
+// the desktop is in use, and feeds for people skip it. A nil quiet records every call.
+func recordedUnless[In, Out any](t *tools, action string, desktop func(In) string, detail func(In) string, quiet func(In) bool, h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		start := time.Now()
 		res, out, err := h(ctx, req, in)
-		if t.opts.Activity != nil && (skip == nil || !skip(in)) {
-			e := activity.Event{Time: start, Desktop: desktop(in), Source: activity.SourceAgent, Action: action,
-				OK: err == nil, DurationMS: time.Since(start).Milliseconds()}
-			if detail != nil {
-				e.Detail = detail(in)
-			}
-			if err != nil {
-				e.Error = err.Error()
-			}
-			t.opts.Activity.Record(e)
+		if t.opts.Activity == nil {
+			return res, out, err
 		}
+		e := activity.Event{Time: start, Desktop: desktop(in), Source: activity.SourceAgent, Action: action,
+			OK: err == nil, DurationMS: time.Since(start).Milliseconds()}
+		if quiet != nil && quiet(in) {
+			if !t.quietMark(e.Desktop, start) {
+				return res, out, err
+			}
+			e.Quiet = true
+			t.opts.Activity.Record(e)
+			return res, out, err
+		}
+		if detail != nil {
+			e.Detail = detail(in)
+		}
+		if err != nil {
+			e.Error = err.Error()
+		}
+		t.opts.Activity.Record(e)
 		return res, out, err
 	}
 }

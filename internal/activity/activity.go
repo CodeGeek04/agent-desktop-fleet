@@ -32,6 +32,9 @@ type Event struct {
 	OK         bool      `json:"ok"`
 	Error      string    `json:"error,omitempty"`
 	DurationMS int64     `json:"duration_ms"`
+	// Quiet marks an event that only shows the desktop is in use, such as a recorder's
+	// screenshot. LastActive counts it; feeds for people should skip it.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Recorder receives events. Recording must never make an action fail.

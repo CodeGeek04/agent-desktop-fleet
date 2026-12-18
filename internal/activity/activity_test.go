@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -148,5 +149,23 @@ func TestLastActive(t *testing.T) {
 	}
 	if m, err := LastActive(filepath.Join(t.TempDir(), "none")); err != nil || len(m) != 0 {
 		t.Fatalf("missing file: %v %v", m, err)
+	}
+}
+
+func TestLastActiveCountsQuietEvents(t *testing.T) {
+	l := &Log{Path: filepath.Join(t.TempDir(), "a.jsonl")}
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	l.Record(Event{Time: t0, Desktop: "a", Action: "click", OK: true})
+	l.Record(Event{Time: t0.Add(time.Minute), Desktop: "a", Action: "screenshot", OK: true, Quiet: true})
+	last, err := LastActive(l.Path)
+	if err != nil || !last["a"].Equal(t0.Add(time.Minute)) {
+		t.Fatalf("last = %v err = %v", last, err)
+	}
+}
+
+func TestQuietIsOmittedFromNormalEvents(t *testing.T) {
+	b, _ := json.Marshal(Event{Desktop: "a", Action: "click", OK: true})
+	if strings.Contains(string(b), "quiet") {
+		t.Fatalf("json = %s", b)
 	}
 }

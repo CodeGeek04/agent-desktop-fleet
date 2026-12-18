@@ -396,6 +396,35 @@ func TestActivityFeed(t *testing.T) {
 	}
 }
 
+func TestActivityFeedLeavesOutQuietEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activity.jsonl")
+	log := &activity.Log{Path: path}
+	log.Record(activity.Event{Desktop: "a", Action: "click", OK: true})
+	log.Record(activity.Event{Desktop: "a", Action: "screenshot", OK: true, Quiet: true})
+	_, ts := newServer(t, newRuntime(), Options{ActivityPath: path})
+	type feed struct {
+		Events []activity.Event
+		Cursor int64
+	}
+	var first feed
+	decode(t, do(t, ts, "GET", "/api/activity", "", true), &first)
+	if len(first.Events) != 1 || first.Events[0].Action != "click" {
+		t.Fatalf("first = %+v", first)
+	}
+	log.Record(activity.Event{Desktop: "a", Action: "screenshot", OK: true, Quiet: true})
+	log.Record(activity.Event{Desktop: "a", Action: "scroll", OK: true})
+	var next feed
+	decode(t, do(t, ts, "GET", "/api/activity?cursor=0", "", true), &next)
+	if len(next.Events) != 2 || next.Events[1].Action != "scroll" || next.Cursor == 0 {
+		t.Fatalf("next = %+v", next)
+	}
+	var tail feed
+	decode(t, do(t, ts, "GET", "/api/activity?cursor="+itoa(first.Cursor), "", true), &tail)
+	if len(tail.Events) != 1 || tail.Events[0].Action != "scroll" {
+		t.Fatalf("tail = %+v", tail)
+	}
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestPageAssetsAreServed(t *testing.T) {

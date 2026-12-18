@@ -32,6 +32,9 @@ type tools struct {
 
 	mu      sync.Mutex
 	ensured bool // template provisioned during this process's lifetime
+
+	quietMu sync.Mutex           // not mu: ensureTemplate holds that for minutes
+	quietAt map[string]time.Time // last quiet activity mark per desktop
 }
 
 // New returns an MCP server whose tools manage and drive desktops through f.

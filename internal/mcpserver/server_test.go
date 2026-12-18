@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -617,7 +618,7 @@ func TestCreateDesktopActivityDetail(t *testing.T) {
 	}
 }
 
-func TestQuietScreenshotIsNotRecorded(t *testing.T) {
+func TestQuietScreenshotLeavesOnlyAQuietMark(t *testing.T) {
 	rec := &memRecorder{}
 	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
 	res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
@@ -627,19 +628,66 @@ func TestQuietScreenshotIsNotRecorded(t *testing.T) {
 	if imgs := images(res); len(imgs) != 1 || !bytes.Equal(imgs[0], testPNG) {
 		t.Fatal("a quiet screenshot must still return the image")
 	}
-	if ev := rec.all(); len(ev) != 0 {
+	ev := rec.all()
+	if len(ev) != 1 || !ev[0].Quiet || ev[0].Desktop != "a" || ev[0].Action != "screenshot" || ev[0].Time.IsZero() {
 		t.Fatalf("events = %+v", ev)
 	}
 }
 
-func TestQuietScreenshotErrorIsNotRecorded(t *testing.T) {
+func TestQuietScreenshotErrorTextIsNotRecorded(t *testing.T) {
 	rec := &memRecorder{}
 	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
 	if res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true, "wait_seconds": 31}); !res.IsError {
 		t.Fatal("expected a tool error")
 	}
-	if ev := rec.all(); len(ev) != 0 {
+	for _, e := range rec.all() {
+		if !e.Quiet || e.Error != "" || e.Detail != "" {
+			t.Fatalf("event = %+v", e)
+		}
+	}
+}
+
+func TestQuietMarksAreThrottledPerDesktop(t *testing.T) {
+	rec := &memRecorder{}
+	rt := desktopRuntime()
+	rt.Machines["adf-b"] = &smolvm.Machine{Name: "adf-b", State: "running", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop}}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	for i := 0; i < 5; i++ {
+		call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	}
+	call(t, cs, "screenshot", map[string]any{"desktop": "b", "quiet": true})
+	ev := rec.all()
+	if len(ev) != 2 || ev[0].Desktop != "a" || ev[1].Desktop != "b" {
 		t.Fatalf("events = %+v", ev)
+	}
+	// A normal screenshot is never throttled.
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	if ev := rec.all(); len(ev) != 4 || ev[3].Quiet {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietMarkIsWrittenAgainAfterTheInterval(t *testing.T) {
+	old := quietInterval
+	quietInterval = 0
+	defer func() { quietInterval = old }()
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	if ev := rec.all(); len(ev) != 2 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietScreenshotCountsAsActivity(t *testing.T) {
+	log := &activity.Log{Path: filepath.Join(t.TempDir(), "activity.jsonl")}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: log})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	last, err := activity.LastActive(log.Path)
+	if err != nil || last["a"].IsZero() {
+		t.Fatalf("last = %v err = %v", last, err)
 	}
 }
 
@@ -648,7 +696,7 @@ func TestNormalScreenshotIsRecorded(t *testing.T) {
 	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
 	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
 	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": false})
-	if ev := rec.all(); len(ev) != 2 || ev[0].Action != "screenshot" {
+	if ev := rec.all(); len(ev) != 2 || ev[0].Action != "screenshot" || ev[0].Quiet || ev[1].Quiet {
 		t.Fatalf("events = %+v", ev)
 	}
 }
