@@ -3298,6 +3298,7 @@ func TestUbuntuDesktop(t *testing.T) {
 	if err := c.Type(ctx, "adf ubuntu check"); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(2 * time.Second) // let Chrome paint the typed text before the screenshot
 	png, err := c.Screenshot(ctx)
 	if err != nil {
 		t.Fatal(err)
