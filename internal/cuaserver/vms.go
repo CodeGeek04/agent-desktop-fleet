@@ -146,8 +146,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 
 // cuaOS maps the os of a Cua create request to an adf catalog entry. Cua names OS families
 // ("linux", "windows", "macos"); adf also accepts its own entry names, such as "ubuntu".
-// Names match in any case ("Linux", "Ubuntu"), because Cua clients already send "Linux" that
-// way; the other front ends need the exact entry name.
+// Names match in any case, as linux always has; the other front ends need the exact entry name.
 func cuaOS(requested string) (string, error) {
 	r := strings.ToLower(requested)
 	if r == "" || r == "linux" {

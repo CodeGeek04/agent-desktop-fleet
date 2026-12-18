@@ -2,10 +2,12 @@ package cuaserver
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -229,10 +231,12 @@ func TestCreateVMChecksTheNameBeforeBuildingATemplate(t *testing.T) {
 func TestCreateVMDoesNotWaitForAnotherOSTemplate(t *testing.T) {
 	rt := newRuntime()
 	tpl := fleet.TemplateFor("ubuntu")
-	release := make(chan struct{})
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
 	next := rt.ExecFunc
 	rt.ExecFunc = func(name, stdin string, argv []string) ([]byte, error) {
 		if name == tpl {
+			once.Do(func() { close(started) })
 			<-release
 		}
 		return next(name, stdin, argv)
@@ -241,28 +245,49 @@ func TestCreateVMDoesNotWaitForAnotherOSTemplate(t *testing.T) {
 	type result struct {
 		status int
 		body   string
+		err    error
 	}
+	// post runs the request in a goroutine, so it reports errors instead of calling t.Fatal.
 	post := func(body string) chan result {
 		c := make(chan result, 1)
 		go func() {
-			res, out := request(t, ts, "POST", "/v1/vms", bearer, body)
-			c <- result{res.StatusCode, out}
+			req, err := http.NewRequest("POST", ts.URL+"/v1/vms", strings.NewReader(body))
+			if err != nil {
+				c <- result{err: err}
+				return
+			}
+			req.Header.Set("Authorization", bearer["Authorization"])
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				c <- result{err: err}
+				return
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(res.Body)
+			c <- result{res.StatusCode, string(b), err}
 		}()
 		return c
 	}
 	ubuntu := post(`{"name":"slow-u","os":"ubuntu"}`)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the ubuntu template build never started")
+	}
 	debian := post(`{"name":"fast-d"}`)
 	select {
 	case r := <-debian:
-		if r.status != http.StatusOK {
-			t.Fatalf("debian create: %d %s", r.status, r.body)
+		if r.err != nil || r.status != http.StatusOK {
+			close(release)
+			t.Fatalf("debian create: %d %s %v", r.status, r.body, r.err)
 		}
 	case <-time.After(2 * time.Second):
 		close(release)
 		t.Fatal("the debian create waited for the ubuntu template build")
 	}
 	close(release)
-	if r := <-ubuntu; r.status != http.StatusOK {
-		t.Fatalf("ubuntu create: %d %s", r.status, r.body)
+	if r := <-ubuntu; r.err != nil || r.status != http.StatusOK {
+		t.Fatalf("ubuntu create: %d %s %v", r.status, r.body, r.err)
 	}
 }
