@@ -72,7 +72,7 @@ adf rm a b
 - The Debian template stays running. Other templates stop after `ADF_IDLE_PAUSE` without a new
   desktop; their desktops keep running, and the next new desktop starts the template again in a
   few seconds (about 6 to 7 s measured for Ubuntu).
-- An idle Debian desktop uses about 80 MB of memory and an idle Ubuntu desktop about 310 MB.
+- Right after creation (host memory of the VM process 60 s after create), a Debian desktop uses about 80 MB and an Ubuntu desktop about 310 MB. The table under "Room and limits" is a separate, earlier measurement of idle desktops (200 to 450 MB); a desktop that has been running or in use takes more than at creation.
 - Chrome runs as the user `adf` and saves downloads to `/home/adf/Downloads`; Firefox on Debian
   saves them to `/root/Downloads`.
 - Save and restore keep a desktop's OS.

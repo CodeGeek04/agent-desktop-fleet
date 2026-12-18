@@ -24,10 +24,13 @@ const (
 	TemplateName  = "adf-template" // the default entry's template; other entries add "-NAME" (see TemplateFor)
 	DesktopPrefix = "adf-"
 	LabelRole     = "adf.role"
-	LabelOS       = "adf.os"   // catalog entry of a template or desktop; desktops without it are image.Default
-	LabelUsed     = "adf.used" // unix seconds when a template other than the default was last used
-	RoleTemplate  = "template"
-	RoleDesktop   = "desktop"
+	LabelOS       = "adf.os" // catalog entry of a template or desktop; desktops without it are image.Default
+	// LabelUsed is unix seconds when a template other than the default was last used. Branched
+	// desktops inherit their template's labels, so adf.used on a desktop is stale and
+	// meaningless; only role=template machines are judged by it.
+	LabelUsed    = "adf.used"
+	RoleTemplate = "template"
+	RoleDesktop  = "desktop"
 )
 
 // Runtime is what the fleet needs from a VM runtime. *smolvm.Client implements it.

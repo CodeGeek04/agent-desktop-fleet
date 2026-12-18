@@ -128,8 +128,10 @@ Files:
   - Desktops get `adf.os=NAME` when they are branched.
   - A desktop with no `adf.os` label counts as `debian`. This covers every desktop created before
     this change.
-- **Reserved names:** `ValidateName` also refuses names starting with `template-`. Otherwise a
-  desktop called `template-ubuntu` would map to the Ubuntu template's machine name.
+- **Reserved names:** `ValidateName` (any existing desktop) refuses only the exact name
+  `template`, so desktops made earlier stay usable. `ValidateNewName` (used by creates) also
+  refuses names starting with `template-`. Otherwise a desktop called `template-ubuntu` would map
+  to the Ubuntu template's machine name.
 - **Desktop type:** `fleet.Desktop` gains an `OS` field.
 
 ## Inside the Ubuntu image
@@ -333,7 +335,7 @@ Restore therefore works as follows:
   - An image with only `/etc/adf-base-version` runs Finish and the final steps.
   - An image with neither runs Setup and Finish.
   - A retry after a failed Finish skips Setup.
-- **Names:** `ValidateName` refuses `template-x`.
+- **Names:** `ValidateNewName` refuses `template-x` for creates; `ValidateName` refuses only `template`.
 - **Restore:**
   - It reads `/etc/adf-os` and sets the label.
   - A missing file means `debian`.

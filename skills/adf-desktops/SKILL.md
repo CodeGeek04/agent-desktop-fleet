@@ -57,4 +57,4 @@ When the task is done, delete every desktop you created with `delete_desktop`, i
 
 - "not enough room on this computer": finish or delete one of your desktops first, or run fewer at once
 - "no running desktop named ...": create it with `create_desktop` (or check the name with `list_desktops`)
-- the very first `create_desktop` on a computer downloads and prepares the desktop image, which takes a minute or two; later ones take about a second
+- the first desktop of each OS builds that OS's template, which takes a few minutes; later ones take about a second
