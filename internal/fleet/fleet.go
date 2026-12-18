@@ -191,7 +191,7 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 		return err
 	}
 	out, err := m.RT.Exec(ctx, TemplateName, nil, "cat", "/etc/adf-image-version")
-	if err == nil && strings.TrimSpace(string(out)) == image.Version {
+	if err == nil && strings.TrimSpace(string(out)) == image.Debian.Version {
 		return nil
 	}
 	m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
@@ -199,11 +199,11 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 		stdin string
 		argv  []string
 	}{
-		{image.SetupScript, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
+		{image.Debian.Setup, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
 		{"", []string{"sh", "/tmp/adf-setup.sh"}},
-		{image.StartScript, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
-		{"", []string{"sh", "-c", image.ResetBrowserScript}},
-		{"", []string{"sh", "-c", "echo " + image.Version + " > /etc/adf-image-version"}},
+		{image.Debian.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
+		{"", []string{"sh", "-c", image.Debian.ResetBrowser}},
+		{"", []string{"sh", "-c", "echo " + image.Debian.Version + " > /etc/adf-image-version"}},
 	}
 	for _, s := range steps {
 		var in io.Reader

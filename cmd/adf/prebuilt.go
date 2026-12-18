@@ -23,7 +23,7 @@ func prebuiltImage() func(context.Context, func(string)) (string, error) {
 	case override != "" && !strings.HasPrefix(override, "http://") && !strings.HasPrefix(override, "https://"):
 		return func(context.Context, func(string)) (string, error) { return override, nil }
 	}
-	url := prebuilt.URL(image.Version, runtime.GOARCH)
+	url := prebuilt.URL(image.Debian.Version, runtime.GOARCH)
 	if override != "" {
 		url = override
 	}

@@ -54,13 +54,13 @@ func TestEnsureTemplateCreatesAndProvisions(t *testing.T) {
 		"exec adf-template sh -c cat > /tmp/adf-setup.sh",
 		"exec adf-template sh /tmp/adf-setup.sh",
 		"exec adf-template sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
-		"exec adf-template sh -c " + image.ResetBrowserScript,
-		"exec adf-template sh -c echo " + image.Version + " > /etc/adf-image-version",
+		"exec adf-template sh -c " + image.Debian.ResetBrowser,
+		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-image-version",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if gotSetup != image.SetupScript || gotStart != image.StartScript {
+	if gotSetup != image.Debian.Setup || gotStart != image.Debian.Start {
 		t.Fatal("setup or start script was not sent as stdin")
 	}
 	if rt.Machines[TemplateName].Labels[LabelRole] != RoleTemplate {
@@ -71,7 +71,7 @@ func TestEnsureTemplateCreatesAndProvisions(t *testing.T) {
 func TestEnsureTemplateSkipsProvisionedTemplate(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
-	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Version + "\n"), nil }
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version + "\n"), nil }
 	if err := testManager(rt).EnsureTemplate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestEnsureTemplateSkipsProvisionedTemplate(t *testing.T) {
 func TestEnsureTemplateRestartsNonBranchableTemplate(t *testing.T) {
 	rt := fleettest.New()
 	rt.Machines[TemplateName] = &smolvm.Machine{Name: TemplateName, State: "running", Branchable: false}
-	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Version), nil }
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version), nil }
 	if err := testManager(rt).EnsureTemplate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestPauseIdleDoesNothingWhenPauseIsUnsupported(t *testing.T) {
 
 func TestEnsureTemplateUsesPrebuiltImage(t *testing.T) {
 	rt := fleettest.New()
-	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Version), nil }
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version), nil }
 	m := testManager(rt)
 	m.PrebuiltImage = func(_ context.Context, progress func(string)) (string, error) {
 		progress("downloading the desktop image: 50% of 300 MB")

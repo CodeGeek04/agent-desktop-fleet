@@ -31,7 +31,7 @@ func newTestRuntime() *fleettest.Fake {
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
 		switch {
 		case argv[0] == "cat":
-			return []byte(image.Version), nil
+			return []byte(image.Debian.Version), nil
 		case len(argv) > 2 && argv[2] == "sh":
 			return testPNG, nil
 		}
