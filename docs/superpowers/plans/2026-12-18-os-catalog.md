@@ -2395,7 +2395,7 @@ func osFlagHelp() string {
 			for _, name := range args {
 				start := time.Now()
 				err := a.record(name, "create_desktop", createOS, func() error {
-					if err := fleet.ValidateName(name); err != nil {
+					if err := fleet.ValidateNewName(name); err != nil {
 						return err
 					}
 					if err := a.fleet.EnsureTemplate(cmd.Context(), createOS); err != nil {
@@ -2898,7 +2898,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, `send JSON like {"name": "agent-1", "os": "debian"}`)
 		return
 	}
-	if err := fleet.ValidateName(body.Name); err != nil {
+	if err := fleet.ValidateNewName(body.Name); err != nil {
 		writeErr(w, err)
 		return
 	}
