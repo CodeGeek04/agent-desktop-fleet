@@ -78,11 +78,15 @@ func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle t
 // idleTick is one pass of runIdlePauser: it pauses idle desktops (only when there is an
 // activity log) and stops idle templates other than the default.
 func idleTick(ctx context.Context, f *fleet.Manager, logPath string, idle time.Duration, now time.Time) {
+	began := time.Now()
 	if logPath != "" {
 		last, _ := activity.LastActive(logPath)
 		_, _ = f.PauseIdle(ctx, last, idle, now)
 	}
-	_, _ = f.StopIdleTemplates(ctx, idle, now)
+	// Pausing many desktops can take a while. A create that stamps a template meanwhile
+	// would look like it is from the future relative to the stale now, which counts as
+	// idle, so judge the templates at the time of this check.
+	_, _ = f.StopIdleTemplates(ctx, idle, now.Add(time.Since(began)))
 }
 
 // humanDuration prints whole minutes as "10 min" and anything else as Go does ("45s").
