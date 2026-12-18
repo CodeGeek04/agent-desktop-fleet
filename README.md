@@ -101,6 +101,17 @@ Remote clients can use streamable HTTP with a bearer token:
 ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0.0.1:7400/mcp
 ```
 
+### Browser control (WebDriver BiDi)
+
+`create_desktop` with `browser_control: true` restarts that desktop's Firefox with WebDriver BiDi
+on and publishes it on this computer's loopback. The reply and `list_desktops` give the URL, such
+as `ws://127.0.0.1:49152/session`. Send the header `Host: 127.0.0.1:9222` when you connect:
+Firefox refuses any other Host. Firefox allows one session at a time, so always end it with
+`session.end`. Sites can tell such a browser is automated (`navigator.webdriver` is true), so only
+ask for it when a program will record what the browser does; the screenshot and action tools do
+not need it. If the desktop is stopped and started again, Firefox comes back without browser
+control and the URL stops working: create a new desktop with browser control instead.
+
 ## Watch and take over: the console
 
 ```sh
