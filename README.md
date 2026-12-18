@@ -106,13 +106,24 @@ ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0
 `create_desktop` with `browser_control: true` restarts that desktop's Firefox with WebDriver BiDi
 on and publishes it on this computer's loopback. The reply and `list_desktops` give the URL, such
 as `ws://127.0.0.1:49152/session`. Send the header `Host: 127.0.0.1:9222` when you connect:
-Firefox refuses any other Host. Firefox allows one session at a time, so always end it with
-`session.end`. Sites can tell such a browser is automated (`navigator.webdriver` is true), so only
-ask for it when a program will record what the browser does; the screenshot and action tools do
-not need it. A recorder that takes a screenshot every second can pass `quiet: true` to keep
-those frames out of the console's activity feed. They still count as activity, so a desktop
-being recorded is not paused for being idle. If the desktop is stopped and started again, Firefox comes back without browser
-control and the URL stops working: create a new desktop with browser control instead.
+Firefox refuses any other Host. Only the MCP `create_desktop` offers it; `adf create`, the
+console and the Cua API do not.
+
+The URL has no password: any program or user on this computer can connect and control that
+browser, including sites signed in there. Use it only on a computer you trust. Firefox shows a
+striped address bar while it is remote controlled, and uses automation defaults such as allowing
+popups. Sites can tell such a browser is automated (`navigator.webdriver` is true), so only ask
+for it when a program will record what the browser does; the screenshot and action tools do not
+need it.
+
+Firefox allows one session at a time, so always end it with `session.end`. A client that exits
+without `session.end` blocks new sessions until Firefox restarts. Firefox closed and reopened
+inside the desktop comes back without remote control. In both cases, and after a stop and start,
+the URL stops working: create a new desktop with `browser_control`.
+
+A recorder that takes a screenshot every second can pass `quiet: true` to keep those frames out
+of the console's activity feed. They still count as activity, so a desktop being recorded is not
+paused for being idle.
 
 ## Watch and take over: the console
 

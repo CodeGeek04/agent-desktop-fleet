@@ -15,7 +15,7 @@ type desktopInfo struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
 	// BidiURL is set only for a desktop with browser control.
-	BidiURL string `json:"bidi_url,omitempty" jsonschema:"WebDriver BiDi URL of the desktop's Firefox; send Host: 127.0.0.1:9222. Absent without browser control."`
+	BidiURL string `json:"bidi_url,omitempty" jsonschema:"WebDriver BiDi URL of the desktop's Firefox; send Host: 127.0.0.1:9222. Shown while the desktop runs; absent without browser control."`
 }
 
 type listOut struct {
@@ -28,7 +28,7 @@ type nameIn struct {
 
 type createIn struct {
 	Name           string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
-	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
+	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It adds about 4 seconds to the create. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
 }
 
 func createName(in createIn) string { return in.Name }
@@ -44,7 +44,7 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "list_desktops",
 		Description: "List all desktops with their state (running or stopped). " +
-			"A desktop created with browser_control also shows bidi_url; after a stop and start it no longer works.",
+			"A desktop created with browser_control also shows bidi_url while it runs; after a stop and start it no longer works.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.listDesktops)
 
@@ -114,7 +114,7 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	if in.BrowserControl {
 		port, err := t.fleet.EnableBrowserControl(ctx, in.Name)
 		if err != nil {
-			// This text is a contract with adf-platform: it matches /browser control failed/ and
+			// Callers parse this text: it matches /browser control failed/ and
 			// splits at "): " to get the cause. Keep both when rewording.
 			advice := "delete it or use it without"
 			if errors.Is(err, fleet.ErrBrowserNotRestored) {

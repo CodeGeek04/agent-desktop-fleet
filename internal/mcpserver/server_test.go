@@ -553,7 +553,7 @@ func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
 	rec := &memRecorder{}
 	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
 	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
-	// adf-platform matches /browser control failed/ and splits at "): ".
+	// Callers match /browser control failed/ and splits at "): ".
 	if !res.IsError || !strings.Contains(text(res), "browser control failed") || !strings.Contains(text(res), "(delete it or use it without)") ||
 		!strings.Contains(text(res), `): browser control in "a": `) {
 		t.Fatalf("res = %v %q", res.IsError, text(res))
@@ -728,4 +728,33 @@ func TestScreenshotQuietIsOptionalInTheSchema(t *testing.T) {
 		return
 	}
 	t.Fatal("screenshot tool not listed")
+}
+
+func TestCreateDesktopBrowserControlIsOptionalInTheSchema(t *testing.T) {
+	cs := connect(t, newTestRuntime())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Properties["browser_control"]; !ok {
+			t.Fatalf("no browser_control property: %s", raw)
+		}
+		if len(s.Required) != 1 || s.Required[0] != "name" {
+			t.Fatalf("required = %v", s.Required)
+		}
+		return
+	}
+	t.Fatal("create_desktop tool not listed")
 }
