@@ -39,7 +39,7 @@ func cuaServerCommand(a *app) *cobra.Command {
 					return fmt.Errorf("--desktop: %w", err)
 				}
 			}
-			if err := fleet.ValidateName(prefix + "a1b2c3"); err != nil {
+			if err := fleet.ValidateNewName(prefix + "a1b2c3"); err != nil {
 				return fmt.Errorf("--name-prefix %q does not make valid desktop names: %w", prefix, err)
 			}
 			if token == "" && !isLoopback(addr) {

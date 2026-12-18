@@ -272,7 +272,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusBadRequest, `send JSON like {"name": "agent-1"}`)
 		return
 	}
-	if err := fleet.ValidateName(body.Name); err != nil {
+	if err := fleet.ValidateNewName(body.Name); err != nil {
 		writeErr(w, err)
 		return
 	}

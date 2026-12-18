@@ -147,8 +147,12 @@ func TestPauseSaveAndRestore(t *testing.T) {
 	if err := m.Delete(ctx, "it-save"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Restore(ctx, path, "it-restored"); err != nil {
+	restored, err := m.Restore(ctx, path, "it-restored")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if restored.OS != "debian" {
+		t.Fatalf("restored desktop's OS = %q, want debian", restored.OS)
 	}
 	if got := marker("it-restored"); got != "kept-in-memory" {
 		t.Fatalf("after save and restore: marker = %q", got)

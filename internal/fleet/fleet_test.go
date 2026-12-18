@@ -97,15 +97,106 @@ func TestEnsureTemplateRestartsNonBranchableTemplate(t *testing.T) {
 }
 
 func TestValidateName(t *testing.T) {
-	for _, ok := range []string{"a", "agent-7", "x1", strings.Repeat("a", 40)} {
+	for _, ok := range []string{"a", "agent-7", "x1", "templates", "template-ubuntu", strings.Repeat("a", 40)} {
 		if err := ValidateName(ok); err != nil {
 			t.Errorf("%q should be valid: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "-a", "a-", "A", "a_b", "a.b", "template", "template-ubuntu", strings.Repeat("a", 41), "a b"} {
+	for _, bad := range []string{"", "-a", "a-", "A", "a_b", "a.b", "template", strings.Repeat("a", 41), "a b"} {
 		if err := ValidateName(bad); err == nil {
 			t.Errorf("%q should be invalid", bad)
 		}
+	}
+}
+
+func TestValidateNewName(t *testing.T) {
+	for _, ok := range []string{"a", "templates", "template1"} {
+		if err := ValidateNewName(ok); err != nil {
+			t.Errorf("%q should be valid: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"template", "template-ubuntu", "Bad"} {
+		if err := ValidateNewName(bad); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("%q should be invalid, got %v", bad, err)
+		}
+	}
+}
+
+func TestOldDesktopNamedLikeATemplateCanBeRemoved(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "template-ubuntu", "running")
+	m := testManager(rt)
+	if err := m.Delete(ctx, "template-ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatalf("after removing the desktop: %v", err)
+	}
+}
+
+func TestLookupsNeverActOnATemplate(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	err := testManager(rt).Delete(ctx, "template-ubuntu")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if _, ok := rt.Machines[TemplateFor("ubuntu")]; !ok {
+		t.Fatal("the template must not be deleted")
+	}
+}
+
+func TestRestoreRefusesATemplateName(t *testing.T) {
+	_, err := testManager(fleettest.New()).Restore(ctx, "/s/a.checkpoint", "template-ubuntu")
+	if !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRestoreRemovesTheDesktopWhenLabellingFails(t *testing.T) {
+	rt := fleettest.New()
+	guestOS(rt, "ubuntu")
+	rt.SetLabelsFunc = func(string, map[string]string) error { return errors.New("boom") }
+	_, err := testManager(rt).Restore(ctx, "/s/u.checkpoint", "u")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := rt.Machines["adf-u"]; ok {
+		t.Fatal("the half-restored desktop must be removed")
+	}
+}
+
+func TestRestoreNamesAtMost40BytesOfAnUnknownOS(t *testing.T) {
+	rt := fleettest.New()
+	guestOS(rt, strings.Repeat("x", 100))
+	_, err := testManager(rt).Restore(ctx, "/s/p.checkpoint", "p")
+	if err == nil || strings.Contains(err.Error(), strings.Repeat("x", 41)) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEnsureTemplateNeedsRoomToStartAStoppedTemplate(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "stopped")
+	m := testManager(rt)
+	m.Host = func() (host.Stats, error) {
+		return host.Stats{TotalMemBytes: 8 << 30, AvailableMemBytes: m.Limits.ReserveBytes + m.Limits.DesktopBytes*3/2}, nil
+	}
+	err := m.EnsureTemplate(ctx, "ubuntu")
+	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "template") {
+		t.Fatalf("err = %v, want ErrNoCapacity that mentions the template", err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "start ") {
+			t.Fatalf("a template was started despite the refusal: %q", rt.Calls())
+		}
+	}
+	ubuntuTemplate(rt, "running")
+	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.CreateDesktop(ctx, "u", "ubuntu"); err != nil {
+		t.Fatalf("with the template running, room for one desktop is enough: %v", err)
 	}
 }
 
@@ -740,7 +831,6 @@ func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
 		"restore adf-b from /s/a.checkpoint adf.role=desktop",
 		"start adf-b branchable=false",
 		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
-		"label adf-b adf.os=debian",
 		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
@@ -1132,6 +1222,11 @@ func TestCreateNeedsRoomForAStoppedTemplate(t *testing.T) {
 	_, err := m.CreateDesktop(ctx, "u", "ubuntu")
 	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "template") {
 		t.Fatalf("err = %v, want ErrNoCapacity that mentions the template", err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "start ") {
+			t.Fatalf("a template was started despite the refusal: %q", rt.Calls())
+		}
 	}
 	ubuntuTemplate(rt, "running")
 	if _, err := m.CreateDesktop(ctx, "u", "ubuntu"); err != nil {

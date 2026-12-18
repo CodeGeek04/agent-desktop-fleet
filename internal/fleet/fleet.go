@@ -104,14 +104,27 @@ func NewManager(rt Runtime, log io.Writer) *Manager {
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
-// ValidateName checks a user-facing desktop name.
+// ValidateName checks a name that refers to a desktop, new or existing. It refuses only the
+// exact name "template", so desktops made before templates were per OS stay usable.
 func ValidateName(name string) error {
 	if !nameRE.MatchString(name) {
 		return fmt.Errorf("%w %q: use 1 to 40 lowercase letters, digits or dashes, not starting or ending with a dash", ErrInvalidName, name)
 	}
-	if name == "template" || strings.HasPrefix(name, "template-") {
-		// "template-ubuntu" would map to the machine adf-template-ubuntu, a template's name.
-		return fmt.Errorf("%w %q: names starting with template are reserved", ErrInvalidName, name)
+	if name == "template" {
+		return fmt.Errorf("%w %q: this name is reserved", ErrInvalidName, name)
+	}
+	return nil
+}
+
+// ValidateNewName checks a name for a desktop about to be created. On top of ValidateName it
+// refuses names starting with "template-": desktop template-ubuntu would be the machine
+// adf-template-ubuntu, which is a template's name.
+func ValidateNewName(name string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if strings.HasPrefix(name, "template-") {
+		return fmt.Errorf("%w %q: \"template\" and names starting with \"template-\" are reserved", ErrInvalidName, name)
 	}
 	return nil
 }
@@ -175,7 +188,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // CreateDesktop branches a new running desktop from the warm template of a catalog entry
 // (osName; empty means image.Default).
 func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Desktop, error) {
-	if err := ValidateName(name); err != nil {
+	if err := ValidateNewName(name); err != nil {
 		return Desktop{}, err
 	}
 	o, err := lookupOS(osName)
@@ -191,8 +204,8 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
 	need := 1
-	if t := findIn(ms, template); t == nil || t.State != "running" {
-		need = 2 // the template starts as well
+	if t := findIn(ms, template); t != nil && t.State != "running" {
+		need = 2 // the template starts as well; a missing one gets WarmTemplate's advice
 	}
 	if err := m.checkCapacity(ctx, need); err != nil {
 		return Desktop{}, err
@@ -234,7 +247,8 @@ func (m *Manager) mustFind(ctx context.Context, name string) (*smolvm.Machine, e
 	if err != nil {
 		return nil, err
 	}
-	if mc == nil {
+	if mc == nil || mc.Labels[LabelRole] == RoleTemplate {
+		// A template is never a desktop, even when a desktop's name maps onto its machine name.
 		return nil, fmt.Errorf("%w %q", ErrNotFound, name)
 	}
 	return mc, nil
@@ -360,7 +374,7 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 // it was saved. The copy does not need this computer's template. The restored desktop keeps
 // its catalog entry (OS).
 func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, error) {
-	if err := ValidateName(name); err != nil {
+	if err := ValidateNewName(name); err != nil {
 		return Desktop{}, err
 	}
 	machine := DesktopPrefix + name
@@ -379,17 +393,23 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 	if err != nil {
 		return Desktop{}, fmt.Errorf("restore %q: %w", name, err)
 	}
+	// Cleanup must survive a cancelled request, or a half-restored desktop is left behind.
+	cleanup := func() {
+		if err := m.RT.Delete(context.WithoutCancel(ctx), machine, false); err != nil {
+			m.logf(ctx, "could not remove the half-restored desktop %q (%v); run 'adf rm %s'", name, err, name)
+		}
+	}
 	if err := m.RT.Start(ctx, machine, false); err != nil {
-		// Leave nothing half made, so the same restore can be tried again.
-		_ = m.RT.Delete(ctx, machine, false)
+		cleanup() // leave nothing half made, so the same restore can be tried again
 		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
 	}
 	o, err := m.restoredOS(ctx, machine)
-	if err == nil {
+	if err == nil && o.Name != image.Debian.Name {
+		// A missing label already means Debian, so Debian restores stay as they were.
 		err = m.RT.SetLabels(ctx, machine, map[string]string{LabelOS: o.Name})
 	}
 	if err != nil {
-		_ = m.RT.Delete(ctx, machine, false) // leave nothing half made
+		cleanup()
 		return Desktop{}, fmt.Errorf("restore %q: %w", name, err)
 	}
 	if err := m.waitDesktopReady(ctx, machine, o.WindowClass); err != nil {
@@ -399,17 +419,23 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 }
 
 // restoredOS reads a restored desktop's catalog entry from /etc/adf-os. smolvm checkpoints do
-// not keep labels, so the guest is the only record. Debian desktops made before the catalog
-// have no such file and are the default entry.
+// not keep labels, so the guest is the only record. The Debian image never writes the file,
+// so a missing or empty one means Debian.
 func (m *Manager) restoredOS(ctx context.Context, machine string) (image.OS, error) {
 	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", "cat /etc/adf-os 2>/dev/null || true")
 	if err != nil {
 		return image.OS{}, fmt.Errorf("read /etc/adf-os: %w", err)
 	}
 	name := strings.TrimSpace(string(out))
+	if name == "" {
+		return image.Debian, nil
+	}
 	o, ok := image.Lookup(name)
 	if !ok {
-		return image.OS{}, fmt.Errorf("this checkpoint holds a %s desktop, which this version of adf does not know; upgrade adf", name)
+		if len(name) > 40 {
+			name = name[:40]
+		}
+		return image.OS{}, fmt.Errorf("this checkpoint holds a %q desktop, which this version of adf does not know; upgrade adf", name)
 	}
 	return o, nil
 }
@@ -511,12 +537,13 @@ func isDesktop(mc smolvm.Machine) bool {
 }
 
 // labeledOS is a machine's catalog entry as its label records it. Desktops made before the
-// catalog have no label and are the default entry.
+// catalog have no label and are Debian. Unlike osOf, it passes unknown labels through on
+// purpose: List reports what the label says.
 func labeledOS(mc smolvm.Machine) string {
 	if v := mc.Labels[LabelOS]; v != "" {
 		return v
 	}
-	return image.Default
+	return image.Debian.Name
 }
 
 // checkCapacity refuses a new or waking desktop that would overload the host. need is how
@@ -538,6 +565,12 @@ func (m *Manager) checkCapacity(ctx context.Context, need int) error {
 				ErrNoCapacity, running, m.Limits.MaxRunning)
 		}
 	}
+	return m.checkMemory(need)
+}
+
+// checkMemory refuses work that needs need desktop budgets of memory (2 when a template has
+// to start as well) when the host does not have them beyond its reserve.
+func (m *Manager) checkMemory(need int) error {
 	if m.Host == nil {
 		return nil
 	}

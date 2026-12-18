@@ -116,6 +116,12 @@ func (m *Manager) EnsureTemplate(ctx context.Context, osName string) error {
 	if err != nil {
 		return err
 	}
+	if t == nil || t.State != "running" {
+		// The template takes a budget of its own beside the desktop about to branch from it.
+		if err := m.checkMemory(2); err != nil {
+			return err
+		}
+	}
 	if t == nil {
 		img := o.Base
 		if m.PrebuiltImage != nil {
@@ -247,6 +253,11 @@ func (m *Manager) WarmTemplate(ctx context.Context, osName string) error {
 	}
 	if err := checkTemplateRole(o, t); err != nil {
 		return err
+	}
+	if t.State != "running" {
+		if err := m.checkMemory(2); err != nil {
+			return err
+		}
 	}
 	m.touchTemplate(ctx, o, name)
 	if err := m.ensureBranchSource(ctx, t); err != nil {

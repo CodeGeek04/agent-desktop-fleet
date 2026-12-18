@@ -100,7 +100,7 @@ directory (on the same filesystem as DIR) instead of a file.`,
 			name := as
 			if name == "" {
 				name = nameFromCheckpoint(path)
-				if err := fleet.ValidateName(name); err != nil {
+				if err := fleet.ValidateNewName(name); err != nil {
 					return fmt.Errorf("%w; pass --name to choose the desktop's name", err)
 				}
 			}
