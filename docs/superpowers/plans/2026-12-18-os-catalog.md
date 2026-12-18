@@ -2557,7 +2557,7 @@ func TestCreateUbuntuDesktop(t *testing.T) {
 		t.Fatalf("machine = %+v", m)
 	}
 	res = call(t, cs, "list_desktops", map[string]any{})
-	if !strings.Contains(text(res), `{"name":"u","state":"running","os":"ubuntu"}`) {
+	if !strings.Contains(text(res), `{"name":"u","os":"ubuntu","state":"running"}`) {
 		t.Fatalf("list = %s", text(res))
 	}
 	ev := rec.all()
@@ -2735,19 +2735,21 @@ c) Replace `ensureTemplate` with:
 
 ```go
 // ensureTemplate provisions a catalog entry's template once per process; later calls are free.
+// t.mu guards only the ensured map: the fleet serializes work on each template, so a slow first
+// build of one OS must not hold up creates of another.
 func (t *tools) ensureTemplate(ctx context.Context, osName string) error {
-	if osName == "" {
-		osName = image.Default
-	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ensured[osName] {
+	done := t.ensured[osName]
+	t.mu.Unlock()
+	if done {
 		return nil
 	}
 	if err := t.fleet.EnsureTemplate(ctx, osName); err != nil {
 		return err
 	}
+	t.mu.Lock()
 	t.ensured[osName] = true
+	t.mu.Unlock()
 	return nil
 }
 ```
