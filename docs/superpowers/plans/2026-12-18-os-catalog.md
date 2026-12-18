@@ -3455,7 +3455,8 @@ Replace `and regions in create requests are ignored: every desktop is 1280x800 w
 
 ```markdown
 and regions in create requests are ignored: every desktop is 1280x800. `os` may be `linux`
-(Debian) or an adf OS such as `ubuntu`.
+(Debian) or an adf OS such as `ubuntu`. Run `adf init --os ubuntu` before the first Ubuntu
+create: building a template takes longer than Cua clients wait for a new VM.
 ```
 
 - [ ] **Step 5: README variables table**
