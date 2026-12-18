@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
@@ -46,49 +48,65 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 
+	var initOS string
 	initCmd := &cobra.Command{
 		Use:   "init",
-		Short: "Build and warm the desktop template (the first run takes a few minutes)",
+		Short: "Build and warm a desktop template (the first run takes a few minutes)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := a.setup(); err != nil {
 				return err
 			}
 			start := time.Now()
-			if err := a.fleet.EnsureTemplate(cmd.Context(), ""); err != nil {
+			if err := a.fleet.EnsureTemplate(cmd.Context(), initOS); err != nil {
 				return err
 			}
-			if err := a.fleet.WarmTemplate(cmd.Context(), ""); err != nil {
+			if err := a.fleet.WarmTemplate(cmd.Context(), initOS); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "template ready in %s; create desktops with 'adf create NAME'\n",
-				time.Since(start).Round(100*time.Millisecond))
+			hint := "adf create NAME"
+			if initOS != image.Default {
+				hint += " --os " + initOS
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s template ready in %s; create desktops with '%s'\n",
+				initOS, time.Since(start).Round(100*time.Millisecond), hint)
 			return nil
 		},
 	}
+	initCmd.Flags().StringVar(&initOS, "os", image.Default, osFlagHelp())
 
+	var createOS string
 	create := &cobra.Command{
 		Use:   "create NAME...",
-		Short: "Create running desktops branched from the warm template",
-		Args:  cobra.MinimumNArgs(1),
+		Short: "Create running desktops branched from a warm template",
+		Example: `  adf create a b               # two Debian desktops with Firefox
+  adf create shop --os ubuntu  # an Ubuntu desktop with Google Chrome`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.setup(); err != nil {
 				return err
 			}
 			for _, name := range args {
 				start := time.Now()
-				err := a.record(name, "create_desktop", "", func() error {
-					_, err := a.fleet.CreateDesktop(cmd.Context(), name, "")
+				err := a.record(name, "create_desktop", createOS, func() error {
+					if err := fleet.ValidateNewName(name); err != nil {
+						return err
+					}
+					if err := a.fleet.EnsureTemplate(cmd.Context(), createOS); err != nil {
+						return err
+					}
+					_, err := a.fleet.CreateDesktop(cmd.Context(), name, createOS)
 					return err
 				})
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s\n", name, time.Since(start).Round(10*time.Millisecond))
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s) in %s\n", name, createOS, time.Since(start).Round(10*time.Millisecond))
 			}
 			return nil
 		},
 	}
+	create.Flags().StringVar(&createOS, "os", image.Default, osFlagHelp())
 
 	ls := &cobra.Command{
 		Use:   "ls",
@@ -103,9 +121,9 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tSTATE")
+			fmt.Fprintln(w, "NAME\tSTATE\tOS")
 			for _, d := range ds {
-				fmt.Fprintf(w, "%s\t%s\n", d.Name, d.State)
+				fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.State, d.OS)
 			}
 			return w.Flush()
 		},
@@ -193,6 +211,11 @@ func lifecycleCommands(a *app) []*cobra.Command {
 					fleet.HumanBytes(c.Host.AvailableMemBytes), fleet.HumanBytes(c.Host.TotalMemBytes), c.Host.CPUs, c.Host.Load1)
 			}
 			fmt.Fprintf(out, "Desktops: %d running, %d paused, %d stopped\n", c.Running, c.Paused, c.Stopped)
+			parts := make([]string, 0, len(c.Templates))
+			for _, t := range c.Templates {
+				parts = append(parts, t.OS+" "+t.State)
+			}
+			fmt.Fprintf(out, "Templates: %s\n", strings.Join(parts, ", "))
 			runCap := "no cap on running desktops"
 			if c.Limits.MaxRunning > 0 {
 				runCap = fmt.Sprintf("at most %d running", c.Limits.MaxRunning)
@@ -206,6 +229,9 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				fmt.Fprintf(out, "Pausing is not available here (%s), so idle desktops keep running\n", a.fleet.PauseUnsupported)
 			} else if idle, err := idleFromEnv(); err == nil && idle > 0 {
 				fmt.Fprintf(out, "Idle desktops pause after %s (ADF_IDLE_PAUSE)\n", humanDuration(idle))
+			}
+			if idle, err := idleFromEnv(); err == nil && idle > 0 {
+				fmt.Fprintf(out, "Templates other than %s stop after %s without a new desktop\n", image.Default, humanDuration(idle))
 			}
 			return nil
 		},
@@ -229,5 +255,39 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 
-	return []*cobra.Command{doctor, initCmd, status, create, ls, start, pause, stop, rm}
+	osCmd := &cobra.Command{
+		Use:   "os",
+		Short: "List the desktop environments adf can create (choose one with --os)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.setup(); err != nil {
+				return err
+			}
+			ts, err := a.fleet.Templates(cmd.Context())
+			if err != nil {
+				return err
+			}
+			state := map[string]string{}
+			for _, t := range ts {
+				state[t.OS] = t.State
+			}
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			fmt.Fprintln(w, "OS\tDESKTOP\tTEMPLATE")
+			for _, o := range image.Catalog {
+				name := o.Name
+				if name == image.Default {
+					name += " (default)"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\n", name, o.Summary, state[o.Name])
+			}
+			return w.Flush()
+		},
+	}
+
+	return []*cobra.Command{doctor, initCmd, status, osCmd, create, ls, start, pause, stop, rm}
+}
+
+// osFlagHelp is the help text of every --os flag.
+func osFlagHelp() string {
+	return "desktop environment: " + strings.Join(image.Names(), ", ") + " (adf os describes them)"
 }
