@@ -2,17 +2,57 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 )
 
 type desktopInfo struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+	OS    string `json:"os"`
+}
+
+type createIn struct {
+	Name string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
+	OS   string `json:"os,omitempty" jsonschema:"desktop environment: operating system, desktop and browser"`
+}
+
+// createSchema is create_desktop's input schema: the inferred one, with os limited to the catalog.
+func createSchema() *jsonschema.Schema {
+	s, err := jsonschema.For[createIn](nil)
+	if err != nil {
+		panic(err) // createIn is fixed at compile time, so this cannot fail at run time
+	}
+	names := make([]any, 0, len(image.Catalog))
+	for _, n := range image.Names() {
+		names = append(names, n)
+	}
+	s.Properties["os"].Enum = names
+	s.Properties["os"].Default = json.RawMessage(strconv.Quote(image.Default))
+	return s
+}
+
+// catalogText lists the desktop environments for descriptions, such as
+// "debian (Debian 13 with openbox and Firefox ESR, the default), ubuntu (...)".
+func catalogText() string {
+	parts := make([]string, 0, len(image.Catalog))
+	for _, o := range image.Catalog {
+		p := o.Name + " (" + o.Summary
+		if o.Name == image.Default {
+			p += ", the default"
+		}
+		parts = append(parts, p+")")
+	}
+	return strings.Join(parts, ", ")
 }
 
 type listOut struct {
@@ -32,11 +72,12 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "create_desktop",
-		Description: "Create a new running Linux desktop with Firefox open, and return a screenshot of it. " +
-			"Each desktop is an isolated microVM. The very first call on a machine builds the desktop " +
-			"template, which takes one to two minutes; later calls take about a second.",
+		Description: "Create a new running desktop and return a screenshot of it. Each desktop is an isolated microVM. " +
+			"Choose its environment with os: " + catalogText() + ". The first desktop of each os on a machine builds " +
+			"its template, which takes one to two minutes; later calls take about a second.",
+		InputSchema: createSchema(),
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-	}, recorded(t, "create_desktop", nameOf, nil, t.createDesktop))
+	}, recorded(t, "create_desktop", createName, createDetail, t.createDesktop))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "pause_desktop",
@@ -73,22 +114,28 @@ func (t *tools) listDesktops(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 	}
 	out := listOut{Desktops: []desktopInfo{}}
 	for _, d := range ds {
-		out.Desktops = append(out.Desktops, desktopInfo{Name: d.Name, State: d.State})
+		out.Desktops = append(out.Desktops, desktopInfo{Name: d.Name, State: d.State, OS: d.OS})
 	}
 	return nil, out, nil
 }
 
-func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
+func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 	ctx, stop := withProgress(ctx, req)
 	defer stop()
 	start := time.Now()
-	if err := t.ensureTemplate(ctx); err != nil {
+	// Resolve the OS first so an unknown one fails before any template work.
+	o, err := fleet.LookupOS(in.OS)
+	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := t.fleet.CreateDesktop(ctx, in.Name, ""); err != nil {
+	if err := t.ensureTemplate(ctx, o.Name); err != nil {
 		return nil, nil, err
 	}
-	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond))
+	d, err := t.fleet.CreateDesktop(ctx, in.Name, o.Name)
+	if err != nil {
+		return nil, nil, err
+	}
+	note := fmt.Sprintf("created desktop %q (%s) in %s", in.Name, d.OS, time.Since(start).Round(10*time.Millisecond))
 	return t.withScreenshot(ctx, in.Name, nil, 0, note)
 }
 

@@ -422,7 +422,8 @@ func TestPauseAndStartDesktop(t *testing.T) {
 
 func TestFleetStatus(t *testing.T) {
 	res := call(t, connect(t, desktopRuntime()), "fleet_status", map[string]any{})
-	if res.IsError || !strings.Contains(text(res), `"running":1`) || !strings.Contains(text(res), `"more_that_fit"`) {
+	if res.IsError || !strings.Contains(text(res), `"running":1`) || !strings.Contains(text(res), `"more_that_fit"`) ||
+		!strings.Contains(text(res), `"templates":[{"os":"debian","state":"running"},{"os":"ubuntu","state":"missing"}]`) {
 		t.Fatalf("result = %s", text(res))
 	}
 }
@@ -485,4 +486,75 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// addUbuntuTemplate adds a warm, provisioned Ubuntu template to rt.
+func addUbuntuTemplate(rt *fleettest.Fake) {
+	name := fleet.TemplateFor("ubuntu")
+	rt.Machines[name] = &smolvm.Machine{Name: name, State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelOS: "ubuntu"}}
+	next := rt.ExecFunc
+	rt.ExecFunc = func(machine, stdin string, argv []string) ([]byte, error) {
+		if machine == name && argv[0] == "cat" {
+			return []byte(image.Ubuntu.Version), nil
+		}
+		return next(machine, stdin, argv)
+	}
+}
+
+func TestCreateUbuntuDesktop(t *testing.T) {
+	rt := newTestRuntime()
+	addUbuntuTemplate(rt)
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	res := call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu"})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if !strings.Contains(text(res), `created desktop "u" (ubuntu)`) {
+		t.Fatalf("text = %q", text(res))
+	}
+	if m := rt.Machines["adf-u"]; m == nil || m.Labels[fleet.LabelOS] != "ubuntu" || m.ParentMachine != fleet.TemplateFor("ubuntu") {
+		t.Fatalf("machine = %+v", m)
+	}
+	res = call(t, cs, "list_desktops", map[string]any{})
+	if !strings.Contains(text(res), `{"name":"u","os":"ubuntu","state":"running"}`) {
+		t.Fatalf("list = %s", text(res))
+	}
+	ev := rec.all()
+	if len(ev) == 0 || ev[0].Action != "create_desktop" || ev[0].Detail != "ubuntu" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopRejectsUnknownOS(t *testing.T) {
+	rt := newTestRuntime()
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "w", "os": "windows"})
+	if !res.IsError {
+		t.Fatalf("want a tool error, got %s", text(res))
+	}
+	if _, ok := rt.Machines["adf-w"]; ok {
+		t.Fatal("no desktop may be created for an unknown OS")
+	}
+}
+
+func TestCreateDesktopSchemaListsTheCatalog(t *testing.T) {
+	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		b, _ := json.Marshal(tool.InputSchema)
+		if !strings.Contains(string(b), `"enum":["debian","ubuntu"]`) {
+			t.Errorf("schema = %s", b)
+		}
+		if !strings.Contains(tool.Description, "ubuntu (Ubuntu 26.04 with Xfce and Google Chrome)") {
+			t.Errorf("description = %q", tool.Description)
+		}
+		return
+	}
+	t.Fatal("create_desktop is missing")
 }
