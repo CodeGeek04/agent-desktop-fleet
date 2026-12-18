@@ -59,6 +59,17 @@ func (m *Manager) templateLock(name string) *sync.Mutex {
 	return l
 }
 
+// isTemplateMachine reports whether machine is a catalog entry's template. It does not ask
+// the runtime, so it holds even for a desktop whose name maps onto a template's machine name.
+func isTemplateMachine(machine string) bool {
+	for _, o := range image.Catalog {
+		if machine == TemplateFor(o.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 func unixNow() string { return strconv.FormatInt(time.Now().Unix(), 10) }
 
 // touchTemplate records that a template other than the default's is in use now, so the idle

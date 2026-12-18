@@ -239,6 +239,9 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 	return out, nil
 }
 
+// errNoDesktop is the error for a name that is not a desktop a client may act on.
+func errNoDesktop(name string) error { return fmt.Errorf("%w %q", ErrNotFound, name) }
+
 func (m *Manager) mustFind(ctx context.Context, name string) (*smolvm.Machine, error) {
 	if err := ValidateName(name); err != nil {
 		return nil, err
@@ -447,6 +450,9 @@ func (m *Manager) Exec(ctx context.Context, name string, argv ...string) ([]byte
 
 // ExecStdin runs argv inside a desktop with stdin as its input and returns its stdout.
 func (m *Manager) ExecStdin(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
+	if isTemplateMachine(DesktopPrefix + name) {
+		return nil, errNoDesktop(name)
+	}
 	return m.RT.Exec(ctx, DesktopPrefix+name, stdin, argv...)
 }
 
@@ -455,6 +461,9 @@ func (m *Manager) ExecStdin(ctx context.Context, name string, stdin io.Reader, a
 func (m *Manager) Computer(name string) *computer.Computer {
 	machine := DesktopPrefix + name
 	exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
+		if isTemplateMachine(machine) {
+			return nil, errNoDesktop(name)
+		}
 		out, err := m.RT.Exec(ctx, machine, stdin, argv...)
 		if err == nil || stdin != nil || !m.isAsleep(ctx, machine, err) {
 			return out, err
@@ -473,6 +482,9 @@ func (m *Manager) Stats(ctx context.Context, name string) (smolvm.Stats, error) 
 	if err := ValidateName(name); err != nil {
 		return smolvm.Stats{}, err
 	}
+	if isTemplateMachine(DesktopPrefix + name) {
+		return smolvm.Stats{}, errNoDesktop(name)
+	}
 	return m.RT.Stats(ctx, DesktopPrefix+name)
 }
 
@@ -487,6 +499,9 @@ type GuestMemory struct {
 func (m *Manager) Memory(ctx context.Context, name string) (GuestMemory, error) {
 	if err := ValidateName(name); err != nil {
 		return GuestMemory{}, err
+	}
+	if isTemplateMachine(DesktopPrefix + name) {
+		return GuestMemory{}, errNoDesktop(name)
 	}
 	out, err := m.RT.Exec(ctx, DesktopPrefix+name, nil, "cat", "/proc/meminfo")
 	if err != nil {

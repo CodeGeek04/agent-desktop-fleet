@@ -146,6 +146,27 @@ func TestLookupsNeverActOnATemplate(t *testing.T) {
 	}
 }
 
+func TestActionsNeverReachATemplateMachine(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	m := testManager(rt)
+	if _, err := m.Exec(ctx, "template-ubuntu", "true"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Exec: %v", err)
+	}
+	if _, err := m.Computer("template-ubuntu").Screenshot(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Screenshot: %v", err)
+	}
+	if _, err := m.Stats(ctx, "template-ubuntu"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stats: %v", err)
+	}
+	if _, err := m.Memory(ctx, "template-ubuntu"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Memory: %v", err)
+	}
+	if got := rt.Calls(); len(got) != 0 {
+		t.Errorf("the runtime was called: %q", got)
+	}
+}
+
 func TestRestoreRefusesATemplateName(t *testing.T) {
 	_, err := testManager(fleettest.New()).Restore(ctx, "/s/a.checkpoint", "template-ubuntu")
 	if !errors.Is(err, ErrInvalidName) {
