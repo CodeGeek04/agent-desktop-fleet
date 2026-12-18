@@ -814,6 +814,9 @@ func TestEnableBrowserControlReportsAFailedRestoreToo(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "browser control") || !strings.Contains(err.Error(), "restore") {
 		t.Fatalf("err = %v, want browser control and restore errors", err)
 	}
+	if !errors.Is(err, ErrBrowserNotRestored) {
+		t.Fatalf("err = %v, want ErrBrowserNotRestored", err)
+	}
 }
 
 func TestEnableBrowserControlRetriesPublishOnceWithAFreshPort(t *testing.T) {
@@ -1038,6 +1041,9 @@ func TestEnableBrowserControlRestoreOutlivesACancelledCaller(t *testing.T) {
 	_, err := m.EnableBrowserControl(cctx, "a")
 	if err == nil || strings.Contains(err.Error(), "could not restore") {
 		t.Fatalf("err = %v, want the control error alone (the restore must finish)", err)
+	}
+	if errors.Is(err, ErrBrowserNotRestored) {
+		t.Fatalf("err = %v, the restore worked", err)
 	}
 	if probes.Load() < 2 {
 		t.Fatalf("%d readiness probes after the restore, want the wait to retry", probes.Load())

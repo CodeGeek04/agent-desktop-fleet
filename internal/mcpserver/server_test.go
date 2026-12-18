@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +53,10 @@ func connectWith(t *testing.T, rt *fleettest.Fake, opts Options) *mcp.ClientSess
 	ctx := context.Background()
 	m := fleet.NewManager(rt, nil)
 	m.Settle = 0
+	// Never bind a real port in tests.
+	var nextPort atomic.Int64
+	nextPort.Store(49151)
+	m.FreePort = func() (int, error) { return int(nextPort.Add(1)), nil }
 	server := New(m, opts)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, st, nil)
@@ -514,6 +519,9 @@ func TestCreateDesktopWithBrowserControl(t *testing.T) {
 	if len(out.Desktops) != 1 || !strings.HasPrefix(out.Desktops[0].BidiURL, "ws://127.0.0.1:") || !strings.HasSuffix(out.Desktops[0].BidiURL, "/session") {
 		t.Fatalf("list = %+v", out)
 	}
+	if !strings.Contains(text(res), "browser control: "+out.Desktops[0].BidiURL+" ") {
+		t.Fatalf("create text %q does not carry the list's URL %q", text(res), out.Desktops[0].BidiURL)
+	}
 }
 
 func TestCreateDesktopWithoutBrowserControlLeavesFirefoxAlone(t *testing.T) {
@@ -541,10 +549,52 @@ func TestCreateDesktopWithoutBrowserControlLeavesFirefoxAlone(t *testing.T) {
 func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
 	rt := newTestRuntime()
 	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
-	cs := connect(t, rt)
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
 	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
-	if !res.IsError || !strings.Contains(text(res), "browser control failed") || !strings.Contains(text(res), `"a"`) {
+	// adf-platform matches /browser control failed/ and splits at "): ".
+	if !res.IsError || !strings.Contains(text(res), "browser control failed") || !strings.Contains(text(res), "(delete it or use it without)") ||
+		!strings.Contains(text(res), `): browser control in "a": `) {
 		t.Fatalf("res = %v %q", res.IsError, text(res))
+	}
+	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "sh -c "+image.NormalBrowserScript) {
+		t.Fatal("the normal browser was not restored")
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	if b, _ := json.Marshal(list.StructuredContent); !strings.Contains(string(b), `"name":"a"`) || strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
+	}
+	ev := rec.all()
+	if len(ev) != 1 || ev[0].OK || ev[0].Detail != "browser control" || !strings.Contains(ev[0].Error, "browser control failed") {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopBrowserNotRestoredSaysDelete(t *testing.T) {
+	rt := newTestRuntime()
+	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
+	base := rt.ExecFunc
+	rt.ExecFunc = func(m, u string, argv []string) ([]byte, error) {
+		if len(argv) == 3 && argv[2] == image.NormalBrowserScript {
+			return nil, errors.New("exec failed")
+		}
+		return base(m, u, argv)
+	}
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	got := text(res)
+	if !res.IsError || !strings.Contains(got, "browser control failed") || !strings.Contains(got, "(delete it: its normal browser could not be restarted)") ||
+		strings.Contains(got, "use it without") || !strings.Contains(got, `): browser control in "a": `) {
+		t.Fatalf("res = %v %q", res.IsError, got)
+	}
+}
+
+func TestListDesktopsHidesBidiURLUnlessRunning(t *testing.T) {
+	rt := newTestRuntime()
+	rt.Machines["adf-a"] = &smolvm.Machine{Name: "adf-a", State: "stopped", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop},
+		PortMappings: []smolvm.PortMapping{{Host: 49200, Guest: image.BrowserPort}}}
+	b, _ := json.Marshal(call(t, connect(t, rt), "list_desktops", map[string]any{}).StructuredContent)
+	if strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
 	}
 }
 

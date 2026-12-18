@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,7 +15,7 @@ type desktopInfo struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
 	// BidiURL is set only for a desktop with browser control.
-	BidiURL string `json:"bidi_url,omitempty"`
+	BidiURL string `json:"bidi_url,omitempty" jsonschema:"WebDriver BiDi URL of the desktop's Firefox; send Host: 127.0.0.1:9222. Absent without browser control."`
 }
 
 type listOut struct {
@@ -27,7 +28,7 @@ type nameIn struct {
 
 type createIn struct {
 	Name           string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
-	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"also let this computer drive and watch the desktop's Firefox over WebDriver BiDi (for recording network requests and console messages). Sites can tell such a browser is automated. It works only while the desktop keeps running: after a stop and start, Firefox runs without it. Connect to the reported ws URL with the header Host: 127.0.0.1:9222"`
+	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
 }
 
 func createName(in createIn) string { return in.Name }
@@ -42,8 +43,8 @@ func createDetail(in createIn) string {
 func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "list_desktops",
-		Description: "List all desktops with their state (running or stopped). A desktop with browser control also shows bidi_url, " +
-			"which works only while it has run since browser control was turned on (a stop and start ends it).",
+		Description: "List all desktops with their state (running or stopped). " +
+			"A desktop created with browser_control also shows bidi_url; after a stop and start it no longer works.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.listDesktops)
 
@@ -91,7 +92,7 @@ func (t *tools) listDesktops(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 	out := listOut{Desktops: []desktopInfo{}}
 	for _, d := range ds {
 		info := desktopInfo{Name: d.Name, State: d.State}
-		if d.BrowserPort != 0 {
+		if d.BrowserPort != 0 && d.State == "running" {
 			info.BidiURL = bidiURL(d.BrowserPort)
 		}
 		out.Desktops = append(out.Desktops, info)
@@ -109,15 +110,21 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	if _, err := t.fleet.CreateDesktop(ctx, in.Name); err != nil {
 		return nil, nil, err
 	}
-	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond))
+	var extra string
 	if in.BrowserControl {
 		port, err := t.fleet.EnableBrowserControl(ctx, in.Name)
 		if err != nil {
-			// The desktop works without it; say so rather than leave a desktop the caller does not know about.
-			return nil, nil, fmt.Errorf("created desktop %q, but browser control failed (delete it or use it without): %w", in.Name, err)
+			// This text is a contract with adf-platform: it matches /browser control failed/ and
+			// splits at "): " to get the cause. Keep both when rewording.
+			advice := "delete it or use it without"
+			if errors.Is(err, fleet.ErrBrowserNotRestored) {
+				advice = "delete it: its normal browser could not be restarted"
+			}
+			return nil, nil, fmt.Errorf("created desktop %q, but browser control failed (%s): %w", in.Name, advice, err)
 		}
-		note += fmt.Sprintf("\nbrowser control: %s (send the header Host: 127.0.0.1:9222; it ends if the desktop is stopped and started)", bidiURL(port))
+		extra = fmt.Sprintf("\nbrowser control: %s (send the header Host: 127.0.0.1:9222; it ends if the desktop is stopped and started)", bidiURL(port))
 	}
+	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond)) + extra
 	return t.withScreenshot(ctx, in.Name, nil, 0, note)
 }
 

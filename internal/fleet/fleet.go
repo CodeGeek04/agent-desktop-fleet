@@ -802,12 +802,23 @@ func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, e
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.ReadyTimeout+15*time.Second)
 		defer cancel()
 		if rerr := m.restoreNormalBrowser(rctx, mc.Name); rerr != nil {
-			err = fmt.Errorf("%w (and could not restore the normal browser: %v)", err, rerr)
+			err = fmt.Errorf("%w (and could not restore the normal browser: %w)", err, notRestored{rerr})
 		}
 		return 0, err
 	}
 	return port, nil
 }
+
+// ErrBrowserNotRestored marks an EnableBrowserControl failure after which the normal Firefox could
+// not be started again, so the desktop may have no browser. Test with errors.Is.
+var ErrBrowserNotRestored = errors.New("the normal browser was not restored")
+
+// notRestored keeps the restore error's own text while matching ErrBrowserNotRestored.
+type notRestored struct{ err error }
+
+func (e notRestored) Error() string        { return e.err.Error() }
+func (e notRestored) Unwrap() error        { return e.err }
+func (e notRestored) Is(target error) bool { return target == ErrBrowserNotRestored }
 
 func (m *Manager) enableBrowserControl(ctx context.Context, mc *smolvm.Machine) (int, error) {
 	if _, err := m.RT.Exec(ctx, mc.Name, nil, "sh", "-c", image.BrowserControlScript); err != nil {
