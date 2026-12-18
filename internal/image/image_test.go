@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func TestCatalog(t *testing.T) {
 			o.ResetBrowser == "" || o.WindowClass == "" {
 			t.Errorf("%s: every field but Finish must be set", o.Name)
 		}
-		if !strings.Contains(o.Start, "Xvfb "+Display+" ") || !strings.Contains(o.Start, geometry) {
+		if !strings.Contains(commands(o.Start), "Xvfb "+Display+" ") || !strings.Contains(commands(o.Start), geometry) {
 			t.Errorf("%s: the start script must run Xvfb on %s with the default geometry %dx%d", o.Name, Display, Width, Height)
 		}
 		if strings.Contains(commands(o.Start), "pgrep -f") {
@@ -34,6 +35,17 @@ func TestCatalog(t *testing.T) {
 		}
 		if strings.Contains(commands(o.ResetBrowser), "pkill -f") {
 			t.Errorf("%s: the browser reset must not use pkill -f, which can match its own shell", o.Name)
+		}
+		if !regexp.MustCompile(`^[0-9]+$`).MatchString(o.Version) {
+			t.Errorf("%s: version %q must be a number", o.Name, o.Version)
+		}
+		if df, err := os.ReadFile(o.Name + "/Dockerfile"); err != nil {
+			t.Errorf("%s: %v", o.Name, err)
+		} else if !strings.Contains(string(df), "FROM "+o.Base) {
+			t.Errorf("%s: the Dockerfile must start FROM %s", o.Name, o.Base)
+		}
+		if o.Name != Default && !strings.Contains(commands(o.Setup), "echo "+o.Name+" > /etc/adf-os") {
+			t.Errorf("%s: setup must record its entry in /etc/adf-os, which restore reads", o.Name)
 		}
 		if got, ok := Lookup(o.Name); !ok || got.Name != o.Name {
 			t.Errorf("Lookup(%q) = %q, %v", o.Name, got.Name, ok)
@@ -80,7 +92,7 @@ func commands(script string) string {
 func TestDebianDesktop(t *testing.T) {
 	for _, pkg := range []string{"xvfb", "openbox", "xdotool", "scrot", "firefox-esr",
 		"fonts-noto-core", "fonts-wqy-microhei", "fonts-noto-color-emoji"} {
-		if !strings.Contains(Debian.Setup, pkg) {
+		if !strings.Contains(commands(Debian.Setup), pkg) {
 			t.Errorf("setup script does not install %s", pkg)
 		}
 	}
@@ -112,18 +124,15 @@ func TestDebianDesktop(t *testing.T) {
 func TestUbuntuDesktop(t *testing.T) {
 	for _, pkg := range []string{"xvfb", "xfwm4", "xfce4-panel", "xdotool", "scrot", "dbus-x11", "x11-xserver-utils",
 		"curl", "gpg", "fonts-noto-core", "fonts-wqy-microhei", "fonts-noto-color-emoji"} {
-		if !strings.Contains(Ubuntu.Setup, pkg) {
+		if !strings.Contains(commands(Ubuntu.Setup), pkg) {
 			t.Errorf("setup script does not install %s", pkg)
 		}
 	}
 	if strings.Contains(commands(Ubuntu.Setup), "google-chrome") {
 		t.Error("Chrome must not be in the published image; install it in the finish script")
 	}
-	if !strings.Contains(Ubuntu.Finish, "google-chrome-stable") {
+	if !strings.Contains(commands(Ubuntu.Finish), "google-chrome-stable") {
 		t.Error("finish script does not install google-chrome-stable")
-	}
-	if !strings.Contains(Ubuntu.Setup, "echo ubuntu > /etc/adf-os") {
-		t.Error("setup script must record its entry in /etc/adf-os, which restore reads")
 	}
 	panel := heredoc(t, Ubuntu.Setup, `cat > "$conf/xfce4-panel.xml" <<'EOF'`)
 	var channel struct {
@@ -144,7 +153,7 @@ func TestUbuntuDesktop(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"runuser -u adf", "xhost +SI:localuser:adf", "--password-store=basic", "--no-first-run", "exit_type", "SingletonLock"} {
-		if !strings.Contains(Ubuntu.Start, want) {
+		if !strings.Contains(commands(Ubuntu.Start), want) {
 			t.Errorf("start script is missing %q", want)
 		}
 	}

@@ -1,5 +1,5 @@
 // Package image holds the desktops adf can create: a catalog with one entry per desktop
-// environment (distribution, desktop and browser), its provisioning scripts, and the display
+// environment (distribution, desktop and browser), their provisioning scripts, and the display
 // constants every entry shares.
 package image
 
@@ -16,14 +16,16 @@ const (
 
 // OS is one desktop environment adf can create.
 type OS struct {
-	Name    string // used in --os, the adf.os label, release tags and ADF_IMAGE_<NAME>
+	// Name is used in --os, the adf.os label, release tags and ADF_IMAGE_<NAME>. The default
+	// entry keeps the names from before the catalog (tag image-vN, ADF_IMAGE, template adf-template).
+	Name    string
 	Summary string // one line for adf os and tool descriptions
 	Base    string // OCI image the template is built from when no prebuilt image is available
 	// Version is written to /etc/adf-image-version once a template is provisioned. Bump it
 	// whenever this entry's scripts change, then push the matching image tag.
 	Version string
 	Setup   string // installs the desktop; runs in the Dockerfile, or when building from Base
-	// Finish, when set, runs on the user's computer after Setup, for parts that may not be
+	// Finish, when set, runs in the template on the user's computer after Setup, for parts that may not be
 	// redistributed in a published image (Google Chrome).
 	Finish       string
 	Start        string // installed in the guest as /usr/local/bin/desktop-start
@@ -83,7 +85,7 @@ true`,
 	WindowClass: "google-chrome",
 }
 
-// Catalog lists every entry, the default first.
+// Catalog lists every entry, the default first. The entries are read-only.
 var Catalog = []OS{Debian, Ubuntu}
 
 // Lookup returns the entry called name; an empty name means Default.
