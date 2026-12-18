@@ -156,27 +156,38 @@ redistributing it, so the published image never contains Chrome.
 
 - Adds Google's signing key and apt repository, then installs `google-chrome-stable`. Builds exist
   for amd64 and arm64.
+- Downloads the signing key to a file before converting it, so a failed download never replaces
+  a good keyring on a retry.
 - Writes managed policies to `/etc/opt/chrome/policies/managed/adf.json`. They turn off:
-  - first-run, sign-in and sync prompts
+  - sign-in and sync prompts
   - the default-browser check
   - promotional tabs and the Privacy Sandbox prompt
   - the password manager and autofill
   - metrics reporting and background mode
 
-  They also set a blank start page and a blank new tab page.
+  They also set a blank start page and a blank new tab page, and set Google as the search engine,
+  so users in Europe do not get Chrome's search engine choice dialog.
 
 ### desktop-start
 
 The script is idempotent, like today's.
 
 - Starts Xvfb on `:1` at 1280x800 as root, as today.
-- Lets the `adf` user use the display (`xhost +SI:localuser:adf`).
+- Grants the `adf` user the display (`xhost +SI:localuser:adf`). Xvfb runs without `-auth`, so
+  this changes nothing today; it keeps working if Xvfb ever gets `-auth`, and fails the script
+  early if X is not up.
 - Starts, as `adf` and under one D-Bus session, xfwm4, xfce4-panel, and Chrome with these flags:
-  `--no-first-run --no-default-browser-check --password-store=basic --start-maximized about:blank`.
-  `--password-store=basic` stops a keyring password dialog from appearing.
+  `--no-first-run --no-default-browser-check --password-store=basic --hide-crash-restore-bubble
+  --start-maximized about:blank`. `--password-store=basic` stops a keyring password dialog from
+  appearing.
 - Chrome keeps its sandbox: there is no `--no-sandbox`, so there is no warning bar in screenshots.
-- Before starting Chrome, the script marks the profile as cleanly exited. This prevents a "restore
-  pages" bubble after an unclean stop, such as a forced stop or a template restart.
+- Before starting Chrome, the script:
+  - removes Chrome's singleton lock. A desktop branched from the template has another hostname,
+    and Chrome exits rather than use a lock taken on "another computer";
+  - marks the profile as cleanly exited, so no "restore pages" bubble shows. smolvm stops do not
+    shut Chrome down gracefully.
+- Gives Chrome's window the keyboard once it shows. Chrome can map before xfwm4 manages it, and
+  then nothing has focus, so typed keys would go nowhere.
 
 ### What agents see
 
