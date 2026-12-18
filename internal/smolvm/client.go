@@ -25,6 +25,14 @@ type Machine struct {
 	Branchable    bool              `json:"branchable"`
 	ParentMachine string            `json:"parent_machine"`
 	CreatedAt     int64             `json:"created_at"`
+	PortMappings  []PortMapping     `json:"port_mappings"`
+}
+
+// PortMapping is a guest port published on this computer's loopback.
+type PortMapping struct {
+	Host     int    `json:"host"`
+	Guest    int    `json:"guest"`
+	Protocol string `json:"protocol"`
 }
 
 // Client runs smolvm commands.
@@ -117,6 +125,13 @@ func (c *Client) Start(ctx context.Context, name string, branchable bool) error 
 func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	args := append([]string{"--from", o.From, "--name", o.Name}, labelArgs(o.Labels)...)
 	_, err := c.machine(ctx, nil, "branch", args...)
+	return err
+}
+
+// PublishPort publishes a guest TCP port on host port `host` of this computer's loopback.
+// It works on a running machine and applies at once.
+func (c *Client) PublishPort(ctx context.Context, name string, host, guest int) error {
+	_, err := c.machine(ctx, nil, "update", "--name", name, "-p", strconv.Itoa(host)+":"+strconv.Itoa(guest))
 	return err
 }
 

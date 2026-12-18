@@ -101,6 +101,8 @@ func TestLifecycleArgs(t *testing.T) {
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force", "--cascade"}},
+		{"publish port", func(c *Client) error { return c.PublishPort(ctx, "adf-a", 49152, 9222) },
+			[]string{"machine", "update", "--error-format", "json", "--name", "adf-a", "-p", "49152:9222"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -185,5 +187,23 @@ func TestPauseAndResumeArgs(t *testing.T) {
 		if !reflect.DeepEqual(f.Calls[i].Args, w) {
 			t.Fatalf("call %d = %q, want %q", i, f.Calls[i].Args, w)
 		}
+	}
+}
+
+func TestListParsesPortMappings(t *testing.T) {
+	f := &runner.Fake{Results: []runner.Result{{Stdout: []byte(`[
+	 {"name":"adf-a","state":"running","labels":{},"port_mappings":[{"guest":9222,"host":49152,"protocol":"tcp"}]},
+	 {"name":"adf-b","state":"running","labels":{},"port_mappings":[]}
+	]`)}}}
+	ms, err := New("smolvm", f).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PortMapping{{Host: 49152, Guest: 9222, Protocol: "tcp"}}
+	if !reflect.DeepEqual(ms[0].PortMappings, want) {
+		t.Fatalf("port mappings = %+v, want %+v", ms[0].PortMappings, want)
+	}
+	if len(ms[1].PortMappings) != 0 {
+		t.Fatalf("second machine has port mappings: %+v", ms[1].PortMappings)
 	}
 }
