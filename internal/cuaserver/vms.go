@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 )
 
 // vm is a desktop as Cua's platform API described a VM. host and endpoints point back at
@@ -122,33 +123,47 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.OS != "" && !strings.EqualFold(body.OS, "linux") {
-		writeDetail(w, http.StatusBadRequest, fmt.Sprintf("adf desktops run Linux; os %q is not available", body.OS))
+	osName, err := cuaOS(body.OS)
+	if err != nil {
+		writeDetail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	start := time.Now()
-	name, err := s.createDesktop(r, body.Name)
-	s.record(name, "create_desktop", "", start, err == nil, errText(err))
+	name, err := s.createDesktop(r, body.Name, osName)
+	s.record(name, "create_desktop", osName, start, err == nil, errText(err))
 	if err != nil {
 		writeFleetErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toVM(r, fleet.Desktop{Name: name, State: "running"}))
+	writeJSON(w, http.StatusOK, toVM(r, fleet.Desktop{Name: name, State: "running", OS: osName}))
 }
 
-func (s *Server) createDesktop(r *http.Request, name string) (string, error) {
+// cuaOS maps the os of a Cua create request to an adf catalog entry. Cua names OS families
+// ("linux", "windows", "macos"); adf also accepts its own entry names, such as "ubuntu".
+func cuaOS(requested string) (string, error) {
+	r := strings.ToLower(requested)
+	if r == "" || r == "linux" {
+		return image.Default, nil
+	}
+	if _, ok := image.Lookup(r); ok {
+		return r, nil
+	}
+	return "", fmt.Errorf("adf desktops run Linux; os %q is not available (use linux, or one of %s)", requested, strings.Join(image.Names(), ", "))
+}
+
+func (s *Server) createDesktop(r *http.Request, name, osName string) (string, error) {
 	ctx, cancel := detached(r.Context())
 	defer cancel()
-	if err := s.ensureTemplate(ctx); err != nil {
+	if err := s.ensureTemplate(ctx, osName); err != nil {
 		return name, err
 	}
 	if name != "" {
-		_, err := s.fleet.CreateDesktop(ctx, name, "")
+		_, err := s.fleet.CreateDesktop(ctx, name, osName)
 		return name, err
 	}
 	for range 3 { // a fresh random name is very unlikely to be taken, but retry if it is
 		name = s.opts.NamePrefix + randomSuffix()
-		_, err := s.fleet.CreateDesktop(ctx, name, "")
+		_, err := s.fleet.CreateDesktop(ctx, name, osName)
 		if !errors.Is(err, fleet.ErrExists) {
 			return name, err
 		}

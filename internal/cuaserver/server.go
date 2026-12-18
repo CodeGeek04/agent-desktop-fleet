@@ -38,8 +38,8 @@ type Server struct {
 	mu     sync.Mutex             // guards waking
 	waking map[string]*sync.Mutex // one lock per desktop, so concurrent commands start it once
 
-	ensureMu sync.Mutex // held while the template is checked, which can take minutes the first time
-	ensured  bool       // template provisioned during this process's lifetime
+	ensureMu sync.Mutex      // guards ensured
+	ensured  map[string]bool // templates provisioned during this process's lifetime, by catalog entry
 
 	wsNoted atomic.Bool // the WebSocket note was already logged
 }
@@ -63,7 +63,7 @@ func New(f *fleet.Manager, opts Options) *Server {
 	if opts.NamePrefix == "" {
 		opts.NamePrefix = "cua-"
 	}
-	return &Server{fleet: f, opts: opts, commands: commandTable(opts.Version), waking: map[string]*sync.Mutex{}}
+	return &Server{fleet: f, opts: opts, commands: commandTable(opts.Version), waking: map[string]*sync.Mutex{}, ensured: map[string]bool{}}
 }
 
 // Handler serves the computer-server routes at the root and under /d/{name}/, and the
@@ -220,17 +220,22 @@ func (s *Server) wake(ctx context.Context, name string) error {
 	return s.fleet.Start(ctx, name)
 }
 
-// ensureTemplate provisions the template once per process; later calls are free.
-func (s *Server) ensureTemplate(ctx context.Context) error {
+// ensureTemplate provisions a catalog entry's template once per process; later calls are free.
+// ensureMu guards only the ensured map: the fleet serializes work on each template, so a slow
+// first build of one OS must not hold up creates of another.
+func (s *Server) ensureTemplate(ctx context.Context, osName string) error {
 	s.ensureMu.Lock()
-	defer s.ensureMu.Unlock()
-	if s.ensured {
+	done := s.ensured[osName]
+	s.ensureMu.Unlock()
+	if done {
 		return nil
 	}
-	if err := s.fleet.EnsureTemplate(ctx, ""); err != nil {
+	if err := s.fleet.EnsureTemplate(ctx, osName); err != nil {
 		return err
 	}
-	s.ensured = true
+	s.ensureMu.Lock()
+	s.ensured[osName] = true
+	s.ensureMu.Unlock()
 	return nil
 }
 

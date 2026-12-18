@@ -10,6 +10,8 @@ import (
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 var bearer = map[string]string{"Authorization": "Bearer " + token}
@@ -164,5 +166,39 @@ func TestVMHostFollowsTheRequest(t *testing.T) {
 	}
 	if v.Host != "desk.example" || v.Endpoints[0] != (endpoint{Name: "api", Host: "desk.example", Port: 9000}) {
 		t.Fatalf("vm = %+v", v)
+	}
+}
+
+func TestCreateVMChoosesTheOS(t *testing.T) {
+	rt := newRuntime()
+	tpl := fleet.TemplateFor("ubuntu")
+	rt.Machines[tpl] = &smolvm.Machine{Name: tpl, State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelOS: "ubuntu"}}
+	next := rt.ExecFunc
+	rt.ExecFunc = func(name, stdin string, argv []string) ([]byte, error) {
+		if name == tpl && argv[0] == "cat" {
+			return []byte(image.Ubuntu.Version), nil
+		}
+		return next(name, stdin, argv)
+	}
+	ts, rec := newServer(t, rt, Options{})
+	for body, want := range map[string]string{
+		`{"name":"cua-l","os":"Linux"}`:  "debian",
+		`{"name":"cua-u","os":"ubuntu"}`: "ubuntu",
+		`{"name":"cua-n"}`:               "debian",
+	} {
+		res, out := request(t, ts, "POST", "/v1/vms", bearer, body)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %s", body, res.StatusCode, out)
+		}
+		v := decodeVM(t, out)
+		if got := rt.Machines[fleet.DesktopPrefix+v.Name].Labels[fleet.LabelOS]; got != want || v.OS != "linux" {
+			t.Fatalf("%s: adf.os = %q, VM os = %q; want %q and linux", body, got, v.OS, want)
+		}
+	}
+	for _, e := range rec.all() {
+		if e.Action == "create_desktop" && e.Desktop == "cua-u" && e.Detail != "ubuntu" {
+			t.Fatalf("create event detail = %q, want ubuntu", e.Detail)
+		}
 	}
 }
