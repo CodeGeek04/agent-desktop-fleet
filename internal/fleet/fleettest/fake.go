@@ -28,6 +28,8 @@ type Fake struct {
 	// StopFunc, when set, can make a stop fail: a non-nil error leaves the machine running.
 	// force tells a ForceStop from a Stop.
 	StopFunc func(name string, force bool) error
+	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
+	SetLabelsFunc func(name string, labels map[string]string) error
 }
 
 // New returns an empty Fake.
@@ -236,6 +238,11 @@ func (f *Fake) Restore(_ context.Context, o smolvm.RestoreOpts) error {
 func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]string) error {
 	if len(labels) == 0 {
 		return nil
+	}
+	if f.SetLabelsFunc != nil {
+		if err := f.SetLabelsFunc(name, labels); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

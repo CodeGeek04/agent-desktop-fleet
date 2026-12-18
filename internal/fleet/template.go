@@ -15,9 +15,10 @@ import (
 )
 
 // TemplateFor returns the machine name of a catalog entry's template. The default entry keeps
-// the name adf used before the catalog existed, so existing templates carry on.
+// the name adf used before the catalog existed, so existing templates carry on. An empty
+// osName means image.Default.
 func TemplateFor(osName string) string {
-	if osName == image.Default {
+	if osName == "" || osName == image.Default {
 		return TemplateName
 	}
 	return TemplateName + "-" + osName
@@ -61,15 +62,26 @@ func (m *Manager) templateLock(name string) *sync.Mutex {
 func unixNow() string { return strconv.FormatInt(time.Now().Unix(), 10) }
 
 // touchTemplate records that a template other than the default's is in use now, so the idle
-// loop leaves it running (see StopIdleTemplates).
-func (m *Manager) touchTemplate(ctx context.Context, o image.OS, name string) error {
+// loop leaves it running (see StopIdleTemplates). The label only advises that loop, so a
+// failure is logged and never blocks the caller.
+func (m *Manager) touchTemplate(ctx context.Context, o image.OS, name string) {
 	if o.Name == image.Default {
-		return nil
+		return
 	}
 	if err := m.RT.SetLabels(ctx, name, map[string]string{LabelUsed: unixNow()}); err != nil {
-		return fmt.Errorf("mark template %s in use: %w", name, err)
+		m.logf(ctx, "could not mark template %s in use (%v); continuing", name, err)
 	}
-	return nil
+}
+
+// checkTemplateRole refuses a machine at a non-default template's name that is not a template:
+// a user desktop named "template-ubuntu" is the machine adf-template-ubuntu. The default
+// entry's legacy name is left unchecked, since templates from older adf versions lack labels.
+func checkTemplateRole(o image.OS, t *smolvm.Machine) error {
+	if o.Name == image.Default || t.Labels[LabelRole] == RoleTemplate {
+		return nil
+	}
+	return fmt.Errorf("machine %s is not an adf template (it may be a desktop named %s); rename or delete it to use %s desktops",
+		t.Name, strings.TrimPrefix(t.Name, DesktopPrefix), o.Name)
 }
 
 // ensureBranchSource leaves the template running with --branchable.
@@ -127,8 +139,11 @@ func (m *Manager) EnsureTemplate(ctx context.Context, osName string) error {
 			return fmt.Errorf("create template: %w", err)
 		}
 		t = &smolvm.Machine{Name: name, State: "stopped", Labels: labels}
-	} else if err := m.touchTemplate(ctx, o, name); err != nil {
-		return err
+	} else {
+		if err := checkTemplateRole(o, t); err != nil {
+			return err
+		}
+		m.touchTemplate(ctx, o, name)
 	}
 	if err := m.ensureBranchSource(ctx, t); err != nil {
 		return err
@@ -160,6 +175,12 @@ func (m *Manager) versionIs(ctx context.Context, machine, file, want string) boo
 	return err == nil && strings.TrimSpace(string(out)) == want
 }
 
+// provisionLock serializes the Setup and Finish scripts inside the guest. The per-template Go
+// mutex only covers one adf process; two processes (for example two MCP servers) running a
+// script at once would fail on the package manager's lock. The second caller waits here and
+// then reruns the scripts, which are idempotent.
+const provisionLock = "/run/adf-provision.lock"
+
 // provision installs a catalog entry's desktop into its running template, skipping what is
 // done: /etc/adf-image-version marks a finished template, and /etc/adf-base-version marks one
 // whose Setup already ran (a prebuilt image, or an earlier attempt whose Finish failed).
@@ -169,9 +190,10 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 	}
 	if !m.versionIs(ctx, name, "/etc/adf-base-version", o.Version) {
 		m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
+		m.touchTemplate(ctx, o, name) // a long build must not look idle to another process
 		err := m.runSteps(ctx, name,
 			step{o.Setup, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
-			step{"", []string{"sh", "/tmp/adf-setup.sh"}},
+			step{"", []string{"flock", provisionLock, "sh", "/tmp/adf-setup.sh"}},
 			step{"", []string{"sh", "-c", "echo " + o.Version + " > /etc/adf-base-version"}},
 		)
 		if err != nil {
@@ -180,12 +202,13 @@ func (m *Manager) provision(ctx context.Context, o image.OS, name string) error 
 	}
 	if o.Finish != "" {
 		m.logf(ctx, "finishing the %s desktop on this computer (one time, about a minute)", o.Name)
+		m.touchTemplate(ctx, o, name)
 		err := m.runSteps(ctx, name,
 			step{o.Finish, []string{"sh", "-c", "cat > /tmp/adf-finish.sh"}},
-			step{"", []string{"sh", "/tmp/adf-finish.sh"}},
+			step{"", []string{"flock", provisionLock, "sh", "/tmp/adf-finish.sh"}},
 		)
 		if err != nil {
-			return err
+			return fmt.Errorf("finish the %s desktop on this computer (it downloads software, so it needs internet access): %w", o.Name, err)
 		}
 	}
 	return m.runSteps(ctx, name,
@@ -214,11 +237,15 @@ func (m *Manager) WarmTemplate(ctx context.Context, osName string) error {
 		return err
 	}
 	if t == nil {
+		if o.Name == image.Default {
+			return fmt.Errorf("no %s desktop template yet: run 'adf init' first", o.Name)
+		}
 		return fmt.Errorf("no %s desktop template yet: run 'adf init --os %s' first", o.Name, o.Name)
 	}
-	if err := m.touchTemplate(ctx, o, name); err != nil {
+	if err := checkTemplateRole(o, t); err != nil {
 		return err
 	}
+	m.touchTemplate(ctx, o, name)
 	if err := m.ensureBranchSource(ctx, t); err != nil {
 		return err
 	}
@@ -270,7 +297,7 @@ func (m *Manager) waitDesktopReady(ctx context.Context, machine, class string) e
 			return sleepCtx(ctx, m.Settle)
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("desktop in %s not ready after %s: %w", machine, m.ReadyTimeout, err)
+			return fmt.Errorf("no %s window in %s after %s: %w", class, machine, m.ReadyTimeout, err)
 		}
 		if err := sleepCtx(ctx, m.Poll); err != nil {
 			return err

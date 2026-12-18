@@ -53,7 +53,7 @@ func TestEnsureTemplateCreatesAndProvisions(t *testing.T) {
 		"exec adf-template cat /etc/adf-image-version",
 		"exec adf-template cat /etc/adf-base-version",
 		"exec adf-template sh -c cat > /tmp/adf-setup.sh",
-		"exec adf-template sh /tmp/adf-setup.sh",
+		"exec adf-template flock /run/adf-provision.lock sh /tmp/adf-setup.sh",
 		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-base-version",
 		"exec adf-template sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template sh -c " + image.Debian.ResetBrowser,
@@ -600,7 +600,7 @@ func TestEnsureTemplateFallsBackWhenPrebuiltIsUnavailable(t *testing.T) {
 	}
 	provisioned := false
 	for _, c := range rt.Calls() {
-		if c == "exec adf-template sh /tmp/adf-setup.sh" {
+		if c == "exec adf-template flock /run/adf-provision.lock sh /tmp/adf-setup.sh" {
 			provisioned = true
 		}
 	}
@@ -828,14 +828,21 @@ func TestEnsureUbuntuTemplateFinishesItsPrebuiltImage(t *testing.T) {
 		"start adf-template-ubuntu branchable=true",
 		"exec adf-template-ubuntu cat /etc/adf-image-version",
 		"exec adf-template-ubuntu cat /etc/adf-base-version",
+		"label adf-template-ubuntu adf.used=NOW", // re-stamped before the finish script
 		"exec adf-template-ubuntu sh -c cat > /tmp/adf-finish.sh",
-		"exec adf-template-ubuntu sh /tmp/adf-finish.sh",
+		"exec adf-template-ubuntu flock /run/adf-provision.lock sh /tmp/adf-finish.sh",
 		"exec adf-template-ubuntu sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template-ubuntu sh -c " + image.Ubuntu.ResetBrowser,
 		"exec adf-template-ubuntu sh -c echo " + image.Ubuntu.Version + " > /etc/adf-image-version",
 		"exec adf-template-ubuntu sync",
 	}
-	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+	got := rt.Calls()
+	for i, c := range got {
+		if strings.HasPrefix(c, "label adf-template-ubuntu adf.used=") {
+			got[i] = "label adf-template-ubuntu adf.used=NOW"
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
@@ -845,7 +852,7 @@ func TestEnsureTemplateRetriesOnlyWhatFailed(t *testing.T) {
 	files := map[string]string{}
 	finishFails := true
 	guestFiles(rt, files, func(cmd string) error {
-		if cmd == "sh /tmp/adf-finish.sh" && finishFails {
+		if cmd == "flock /run/adf-provision.lock sh /tmp/adf-finish.sh" && finishFails {
 			return errors.New("exit status 100: could not resolve dl.google.com")
 		}
 		return nil
@@ -862,10 +869,17 @@ func TestEnsureTemplateRetriesOnlyWhatFailed(t *testing.T) {
 	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
 		t.Fatal(err)
 	}
+	finished := false
 	for _, c := range rt.Calls()[before:] {
 		if strings.Contains(c, "adf-setup.sh") {
 			t.Fatalf("setup ran again: %q", rt.Calls()[before:])
 		}
+		if c == "exec adf-template-ubuntu flock /run/adf-provision.lock sh /tmp/adf-finish.sh" {
+			finished = true
+		}
+	}
+	if !finished {
+		t.Fatalf("finish did not run again: %q", rt.Calls()[before:])
 	}
 	if files["/etc/adf-image-version"] != image.Ubuntu.Version {
 		t.Fatal("the retry must finish the template")
@@ -915,4 +929,103 @@ func ubuntuTemplate(rt *fleettest.Fake, state string) {
 	name := TemplateFor("ubuntu")
 	rt.Machines[name] = &smolvm.Machine{Name: name, State: state, Branchable: state == "running",
 		Labels: map[string]string{LabelRole: RoleTemplate, LabelOS: "ubuntu", LabelUsed: "1"}}
+}
+
+func TestWarmTemplateHintsAtInitPerEntry(t *testing.T) {
+	m := testManager(fleettest.New())
+	if err := m.WarmTemplate(ctx, ""); err == nil || !strings.Contains(err.Error(), "run 'adf init' first") {
+		t.Fatalf("default entry err = %v", err)
+	}
+	if err := m.WarmTemplate(ctx, "ubuntu"); err == nil || !strings.Contains(err.Error(), "run 'adf init --os ubuntu' first") {
+		t.Fatalf("ubuntu err = %v", err)
+	}
+}
+
+func TestTemplateForEmptyIsDefault(t *testing.T) {
+	if TemplateFor("") != TemplateName {
+		t.Fatalf("TemplateFor(\"\") = %q", TemplateFor(""))
+	}
+}
+
+func TestWarmTemplateSurvivesFailedUsedLabel(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	rt.SetLabelsFunc = func(string, map[string]string) error { return errors.New("label store unavailable") }
+	if err := testManager(rt).WarmTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatalf("a failed adf.used label must not block: %v", err)
+	}
+}
+
+func TestTemplateNameTakenByADesktopIsRefused(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+	m := testManager(rt)
+	for name, call := range map[string]func() error{
+		"ensure": func() error { return m.EnsureTemplate(ctx, "ubuntu") },
+		"warm":   func() error { return m.WarmTemplate(ctx, "ubuntu") },
+	} {
+		err := call()
+		if err == nil || !strings.Contains(err.Error(), "is not an adf template") {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	for _, c := range rt.Calls() {
+		if !strings.HasPrefix(c, "list") && c != "" {
+			t.Fatalf("touched the machine: %q", rt.Calls())
+		}
+	}
+}
+
+func TestBlockedUbuntuBuildDoesNotBlockDebian(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	var once sync.Once
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if strings.Join(argv, " ") == "flock /run/adf-provision.lock sh /tmp/adf-finish.sh" {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+		if len(argv) > 0 && argv[0] == "cat" {
+			return nil, errors.New("no such file")
+		}
+		return nil, nil
+	}
+	m := testManager(rt)
+	done := make(chan error, 1)
+	go func() { done <- m.EnsureTemplate(ctx, "ubuntu") }()
+	<-entered
+	warmed := make(chan error, 1)
+	go func() { warmed <- m.WarmTemplate(ctx, "") }()
+	select {
+	case err := <-warmed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("warming the Debian template waited for the Ubuntu build")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartResumesPausedDesktopAndWaitsForItsBrowser(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-u"] = &smolvm.Machine{Name: "adf-u", State: "paused",
+		Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: "ubuntu"}}
+	if err := testManager(rt).Start(ctx, "u"); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	if rt.Machines["adf-u"].State != "running" {
+		t.Fatal("desktop was not resumed")
+	}
+	if last := got[len(got)-1]; last != "exec adf-u env DISPLAY=:1 xdotool search --onlyvisible --class google-chrome" {
+		t.Fatalf("last call = %q, want a wait for Chrome", last)
+	}
 }
