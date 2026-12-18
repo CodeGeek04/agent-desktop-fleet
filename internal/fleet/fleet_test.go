@@ -944,8 +944,10 @@ func TestEnableBrowserControlDifferentDesktopsDoNotWaitForEachOther(t *testing.T
 	rt := fleettest.New()
 	warmTemplate(rt)
 	release := make(chan struct{})
+	started := make(chan struct{})
 	rt.ExecFunc = func(name, _ string, argv []string) ([]byte, error) {
 		if name == "adf-a" && len(argv) == 3 && argv[2] == image.BrowserControlScript {
+			close(started)
 			<-release
 		}
 		return nil, nil
@@ -961,7 +963,7 @@ func TestEnableBrowserControlDifferentDesktopsDoNotWaitForEachOther(t *testing.T
 	}
 	go func() { _, _ = m.EnableBrowserControl(ctx, "a") }()
 	defer close(release)
-	time.Sleep(50 * time.Millisecond)
+	<-started
 	done := make(chan error, 1)
 	go func() { _, err := m.EnableBrowserControl(ctx, "b"); done <- err }()
 	select {
@@ -978,8 +980,10 @@ func TestEnableBrowserControlGiveUpWaitingWhenTheCallerCancels(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
 	release := make(chan struct{})
+	started := make(chan struct{})
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
 		if len(argv) == 3 && argv[2] == image.BrowserControlScript {
+			close(started)
 			<-release
 		}
 		return nil, nil
@@ -991,7 +995,7 @@ func TestEnableBrowserControlGiveUpWaitingWhenTheCallerCancels(t *testing.T) {
 	}
 	go func() { _, _ = m.EnableBrowserControl(ctx, "a") }()
 	defer close(release)
-	time.Sleep(50 * time.Millisecond)
+	<-started
 	cctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)

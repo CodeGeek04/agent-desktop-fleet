@@ -69,6 +69,12 @@ func TestBrowserScriptsMatchConstants(t *testing.T) {
 	if !strings.Contains(BrowserControlScript, "--remote-debugging-port "+strconv.Itoa(BrowserPort)) {
 		t.Errorf("control script does not use port %d", BrowserPort)
 	}
+	if !strings.Contains(BrowserControlScript, `[ "$i" -lt 8 ] || pgrep -x firefox-esr >/dev/null || break`) {
+		t.Error("control script must give a new Firefox a grace period before treating it as gone")
+	}
+	if !strings.Contains(BrowserControlScript, `echo "Firefox did not report WebDriver BiDi listening" >&2`) {
+		t.Error("control script must never fail with an empty error")
+	}
 	for name, s := range map[string]string{"control": BrowserControlScript, "normal": NormalBrowserScript} {
 		if strings.ContainsAny(s, "'`") {
 			t.Errorf("%s script has a single quote or backtick", name)

@@ -45,15 +45,18 @@ const BrowserControlScript = `pkill -x firefox-esr
 i=0
 while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
 pkill -KILL -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 8 ]; do i=$((i + 1)); sleep 0.25; done
 cd /tmp
 : >/tmp/firefox.log
 DISPLAY=:1 setsid nohup firefox-esr --new-instance --remote-debugging-port 9222 >>/tmp/firefox.log 2>&1 </dev/null &
 i=0
 until grep -q "WebDriver BiDi listening" /tmp/firefox.log 2>/dev/null || [ "$i" -ge 120 ]; do
-  pgrep -x firefox-esr >/dev/null || break
+  [ "$i" -lt 8 ] || pgrep -x firefox-esr >/dev/null || break
   i=$((i + 1)); sleep 0.25
 done
 grep -q "WebDriver BiDi listening" /tmp/firefox.log && exit 0
+echo "Firefox did not report WebDriver BiDi listening" >&2
 tail -n 5 /tmp/firefox.log >&2
 exit 1`
 
@@ -63,4 +66,6 @@ const NormalBrowserScript = `pkill -x firefox-esr
 i=0
 while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
 pkill -KILL -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 8 ]; do i=$((i + 1)); sleep 0.25; done
 desktop-start`
