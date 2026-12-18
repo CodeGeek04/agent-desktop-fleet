@@ -436,7 +436,7 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 		switch {
 		case argv[0] == "cat":
 			return nil, errors.New("not provisioned")
-		case len(argv) > 1 && argv[1] == "/tmp/adf-setup.sh":
+		case strings.Contains(strings.Join(argv, " "), "adf-setup.sh"):
 			time.Sleep(30 * time.Millisecond) // a slow package install
 		case len(argv) > 2 && argv[2] == "sh":
 			return testPNG, nil
@@ -476,9 +476,9 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		mu.Lock()
-		joined := strings.Join(msgs, " | ")
+		joined, n := strings.Join(msgs, " | "), len(msgs)
 		mu.Unlock()
-		if strings.Contains(joined, "installing desktop packages") && len(msgs) >= 3 {
+		if strings.Contains(joined, "installing desktop packages") && n >= 3 {
 			break
 		}
 		if time.Now().After(deadline) {

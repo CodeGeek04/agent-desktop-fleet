@@ -167,8 +167,9 @@ func withProgress(ctx context.Context, req *mcp.CallToolRequest) (context.Contex
 		_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: msg, Progress: p})
 	}
 	done := make(chan struct{})
+	hb := heartbeat
 	go func() {
-		ticker := time.NewTicker(heartbeat)
+		ticker := time.NewTicker(hb)
 		defer ticker.Stop()
 		for {
 			select {
