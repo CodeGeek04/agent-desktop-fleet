@@ -190,3 +190,13 @@ func TestPauseAndResumeArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestSetLabelsWithNoLabelsRunsNothing(t *testing.T) {
+	f := &runner.Fake{}
+	if err := New("smolvm", f).SetLabels(ctx, "adf-a", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %q, want no command", f.Calls)
+	}
+}

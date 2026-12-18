@@ -55,10 +55,10 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			start := time.Now()
-			if err := a.fleet.EnsureTemplate(cmd.Context()); err != nil {
+			if err := a.fleet.EnsureTemplate(cmd.Context(), ""); err != nil {
 				return err
 			}
-			if err := a.fleet.WarmTemplate(cmd.Context()); err != nil {
+			if err := a.fleet.WarmTemplate(cmd.Context(), ""); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "template ready in %s; create desktops with 'adf create NAME'\n",

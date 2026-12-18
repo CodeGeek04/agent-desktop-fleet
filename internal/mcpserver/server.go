@@ -75,7 +75,7 @@ func (t *tools) ensureTemplate(ctx context.Context) error {
 	if t.ensured {
 		return nil
 	}
-	if err := t.fleet.EnsureTemplate(ctx); err != nil {
+	if err := t.fleet.EnsureTemplate(ctx, ""); err != nil {
 		return err
 	}
 	t.ensured = true

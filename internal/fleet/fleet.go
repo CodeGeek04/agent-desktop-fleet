@@ -21,12 +21,13 @@ import (
 
 // Names and labels used on the runtime.
 const (
-	TemplateName  = "adf-template"
+	TemplateName  = "adf-template" // the default entry's template; other entries add "-NAME" (see TemplateFor)
 	DesktopPrefix = "adf-"
 	LabelRole     = "adf.role"
+	LabelOS       = "adf.os"   // catalog entry of a template or desktop; desktops without it are image.Default
+	LabelUsed     = "adf.used" // unix seconds when a template other than the default was last used
 	RoleTemplate  = "template"
 	RoleDesktop   = "desktop"
-	DefaultImage  = "debian:trixie-slim"
 )
 
 // Runtime is what the fleet needs from a VM runtime. *smolvm.Client implements it.
@@ -53,6 +54,7 @@ var (
 	ErrNotFound    = errors.New("no desktop named")
 	ErrExists      = errors.New("desktop already exists")
 	ErrNoCapacity  = errors.New("not enough room on this computer")
+	ErrUnknownOS   = errors.New("unknown OS")
 )
 
 // Limits keep the host responsive. A desktop is refused when the host would drop below
@@ -73,27 +75,28 @@ func DefaultLimits() Limits {
 // Manager creates, lists, drives and removes desktops.
 type Manager struct {
 	RT           Runtime
-	Image        string                     // OCI image for the template
 	Log          io.Writer                  // progress messages; nil for silence
 	ReadyTimeout time.Duration              // how long to wait for the template desktop
 	Poll         time.Duration              // readiness poll interval
 	Settle       time.Duration              // extra wait after the desktop first appears, so windows finish drawing
 	Limits       Limits                     // admission limits for new and waking desktops
 	Host         func() (host.Stats, error) // host probe; nil disables memory checks
-	// PrebuiltImage, when set, returns a local file of the prebuilt desktop image for a new
-	// template, reporting download progress. On error the template is built from Image instead.
-	PrebuiltImage func(ctx context.Context, progress func(string)) (string, error)
+	// PrebuiltImage, when set, returns a local file of a catalog entry's prebuilt desktop image
+	// for a new template, reporting download progress. An empty path means: build the template
+	// from the entry's Base image. On error the template is built from Base too.
+	PrebuiltImage func(ctx context.Context, o image.OS, progress func(string)) (string, error)
 	// PauseUnsupported, when set, explains why desktops cannot be paused on this host. Sleep
 	// then stops desktops instead, and PauseIdle does nothing.
 	PauseUnsupported string
 
-	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
+	mu        sync.Mutex             // guards templates
+	templates map[string]*sync.Mutex // one lock per template machine (see templateLock)
 }
 
 // NewManager returns a Manager with default settings.
 func NewManager(rt Runtime, log io.Writer) *Manager {
 	return &Manager{
-		RT: rt, Image: DefaultImage, Log: log,
+		RT: rt, Log: log,
 		ReadyTimeout: 60 * time.Second, Poll: 200 * time.Millisecond, Settle: 2 * time.Second,
 		Limits: DefaultLimits(),
 	}
@@ -135,84 +138,14 @@ func (m *Manager) find(ctx context.Context, machine string) (*smolvm.Machine, er
 	if err != nil {
 		return nil, err
 	}
+	return findIn(ms, machine), nil
+}
+
+// findIn returns the machine called name in ms, or nil.
+func findIn(ms []smolvm.Machine, name string) *smolvm.Machine {
 	for i := range ms {
-		if ms[i].Name == machine {
-			return &ms[i], nil
-		}
-	}
-	return nil, nil
-}
-
-// ensureBranchSource leaves the template running with --branchable.
-func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) error {
-	if t.State == "running" && t.Branchable {
-		return nil
-	}
-	if t.State == "running" {
-		if err := m.RT.Stop(ctx, TemplateName); err != nil {
-			return fmt.Errorf("stop template: %w", err)
-		}
-	}
-	m.logf(ctx, "starting template (the first start downloads the base image)")
-	if err := m.RT.Start(ctx, TemplateName, true); err != nil {
-		return fmt.Errorf("start template: %w", err)
-	}
-	return nil
-}
-
-// EnsureTemplate creates and provisions the template if needed and leaves it running as a branch source.
-func (m *Manager) EnsureTemplate(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t, err := m.find(ctx, TemplateName)
-	if err != nil {
-		return err
-	}
-	if t == nil {
-		img := m.Image
-		if m.PrebuiltImage != nil {
-			path, err := m.PrebuiltImage(ctx, func(msg string) { m.logf(ctx, "%s", msg) })
-			if err == nil {
-				img = path
-			} else {
-				m.logf(ctx, "prebuilt desktop image unavailable (%v); building it from %s instead", err, m.Image)
-			}
-		}
-		m.logf(ctx, "creating template %s from %s", TemplateName, img)
-		err := m.RT.Create(ctx, smolvm.CreateOpts{
-			Name: TemplateName, Image: img, CPUs: 2, MemoryMiB: 2048, OverlayGiB: 8, Net: true,
-			Labels: map[string]string{LabelRole: RoleTemplate},
-		})
-		if err != nil {
-			return fmt.Errorf("create template: %w", err)
-		}
-		t = &smolvm.Machine{Name: TemplateName, State: "stopped"}
-	}
-	if err := m.ensureBranchSource(ctx, t); err != nil {
-		return err
-	}
-	out, err := m.RT.Exec(ctx, TemplateName, nil, "cat", "/etc/adf-image-version")
-	if err == nil && strings.TrimSpace(string(out)) == image.Debian.Version {
-		return nil
-	}
-	m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
-	steps := []struct {
-		stdin string
-		argv  []string
-	}{
-		{image.Debian.Setup, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
-		{"", []string{"sh", "/tmp/adf-setup.sh"}},
-		{image.Debian.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
-		{"", []string{"sh", "-c", image.Debian.ResetBrowser}},
-		{"", []string{"sh", "-c", "echo " + image.Debian.Version + " > /etc/adf-image-version"}},
-	}
-	for _, s := range steps {
-		var in io.Reader
-		if s.stdin != "" {
-			in = strings.NewReader(s.stdin)
-		}
-		if _, err := m.RT.Exec(ctx, TemplateName, in, s.argv...); err != nil {
-			return fmt.Errorf("provision template (%s): %w", strings.Join(s.argv, " "), err)
+		if ms[i].Name == name {
+			return &ms[i]
 		}
 	}
 	return nil
@@ -223,77 +156,6 @@ type Desktop struct {
 	Name    string // user-facing name, such as "a"
 	Machine string // runtime machine name, such as "adf-a"
 	State   string // runtime state, such as "running" or "stopped"
-}
-
-// WarmTemplate makes sure the template runs as a branch source with its desktop up,
-// so every branch starts with a ready desktop.
-func (m *Manager) WarmTemplate(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	t, err := m.find(ctx, TemplateName)
-	if err != nil {
-		return err
-	}
-	if t == nil {
-		return errors.New("no desktop template yet: run 'adf init' first")
-	}
-	if err := m.ensureBranchSource(ctx, t); err != nil {
-		return err
-	}
-	_, err = m.RT.Exec(ctx, TemplateName, nil, "desktop-start")
-	var se *smolvm.Error
-	if errors.As(err, &se) {
-		// smolvm itself refused, rather than the script failing inside the guest. A template
-		// left running by an older smolvm does this after an upgrade ("image not found").
-		// Desktops branched from it keep running when it restarts, so restart it once.
-		m.logf(ctx, "the template did not take a command (%v); restarting it", err)
-		if rerr := m.restartTemplate(ctx); rerr != nil {
-			return fmt.Errorf("start template desktop: %w (restarting the template also failed: %v)", err, rerr)
-		}
-		_, err = m.RT.Exec(ctx, TemplateName, nil, "desktop-start")
-	}
-	if err != nil {
-		return fmt.Errorf("start template desktop: %w", err)
-	}
-	return m.waitDesktopReady(ctx, TemplateName)
-}
-
-// restartTemplate stops the template, forcing it when a clean stop fails, and starts it
-// again as a branch source. The template holds no work of its own: everything it needs is
-// provisioned on its disk, which a forced stop keeps.
-func (m *Manager) restartTemplate(ctx context.Context) error {
-	if err := m.RT.Stop(ctx, TemplateName); err != nil {
-		m.logf(ctx, "stopping the template failed (%v); forcing it", err)
-		if err := m.RT.ForceStop(ctx, TemplateName); err != nil {
-			return fmt.Errorf("stop template: %w", err)
-		}
-	}
-	if err := m.RT.Start(ctx, TemplateName, true); err != nil {
-		return fmt.Errorf("start template: %w", err)
-	}
-	return nil
-}
-
-// waitDesktopReady polls until Firefox has a visible window. If the first poll already
-// succeeds the desktop was warm and no settle time is added.
-func (m *Manager) waitDesktopReady(ctx context.Context, machine string) error {
-	deadline := time.Now().Add(m.ReadyTimeout)
-	for attempt := 1; ; attempt++ {
-		_, err := m.RT.Exec(ctx, machine, nil,
-			"env", "DISPLAY="+image.Display, "xdotool", "search", "--onlyvisible", "--class", "firefox")
-		if err == nil {
-			if attempt == 1 {
-				return nil
-			}
-			return sleepCtx(ctx, m.Settle)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("desktop in %s not ready after %s: %w", machine, m.ReadyTimeout, err)
-		}
-		if err := sleepCtx(ctx, m.Poll); err != nil {
-			return err
-		}
-	}
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -324,7 +186,7 @@ func (m *Manager) CreateDesktop(ctx context.Context, name string) (Desktop, erro
 	if err := m.checkCapacity(ctx); err != nil {
 		return Desktop{}, err
 	}
-	if err := m.WarmTemplate(ctx); err != nil {
+	if err := m.WarmTemplate(ctx, image.Default); err != nil {
 		return Desktop{}, err
 	}
 	err = m.RT.Branch(ctx, smolvm.BranchOpts{
@@ -394,7 +256,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		if err := m.RT.Resume(ctx, mc.Name); err != nil {
 			return fmt.Errorf("resume %q: %w", name, err)
 		}
-		return m.waitDesktopReady(ctx, mc.Name)
+		return m.waitDesktopReady(ctx, mc.Name, osOf(*mc).WindowClass)
 	default:
 		if err := m.checkCapacity(ctx); err != nil {
 			return err
@@ -408,7 +270,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	if _, err := m.RT.Exec(ctx, mc.Name, nil, "desktop-start"); err != nil {
 		return fmt.Errorf("start desktop session in %q: %w", name, err)
 	}
-	return m.waitDesktopReady(ctx, mc.Name)
+	return m.waitDesktopReady(ctx, mc.Name, osOf(*mc).WindowClass)
 }
 
 // Sleep frees a running desktop's memory: it pauses the desktop where pausing works, and
@@ -510,7 +372,7 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 		_ = m.RT.Delete(ctx, machine, false)
 		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
 	}
-	if err := m.waitDesktopReady(ctx, machine); err != nil {
+	if err := m.waitDesktopReady(ctx, machine, image.Debian.WindowClass); err != nil {
 		return Desktop{}, err
 	}
 	return Desktop{Name: name, Machine: machine, State: "running"}, nil
@@ -550,18 +412,6 @@ func (m *Manager) Stats(ctx context.Context, name string) (smolvm.Stats, error) 
 		return smolvm.Stats{}, err
 	}
 	return m.RT.Stats(ctx, DesktopPrefix+name)
-}
-
-// TemplateState returns the template's runtime state, or "missing" before the first build.
-func (m *Manager) TemplateState(ctx context.Context) (string, error) {
-	t, err := m.find(ctx, TemplateName)
-	if err != nil {
-		return "", err
-	}
-	if t == nil {
-		return "missing", nil
-	}
-	return t.State, nil
 }
 
 // GuestMemory is memory inside a desktop. UsedBytes leaves out pages the host has taken back

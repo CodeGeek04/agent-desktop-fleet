@@ -234,6 +234,9 @@ func (f *Fake) Restore(_ context.Context, o smolvm.RestoreOpts) error {
 
 // SetLabels implements fleet.Runtime. It records "label NAME k=v,...".
 func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]string) error {
+	if len(labels) == 0 {
+		return nil
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record(fmt.Sprintf("label %s %s", name, labelString(labels)))

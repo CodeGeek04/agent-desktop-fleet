@@ -44,18 +44,21 @@ func TestEnsureTemplateCreatesAndProvisions(t *testing.T) {
 		}
 		return nil, nil
 	}
-	if err := testManager(rt).EnsureTemplate(ctx); err != nil {
+	if err := testManager(rt).EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"create adf-template",
 		"start adf-template branchable=true",
 		"exec adf-template cat /etc/adf-image-version",
+		"exec adf-template cat /etc/adf-base-version",
 		"exec adf-template sh -c cat > /tmp/adf-setup.sh",
 		"exec adf-template sh /tmp/adf-setup.sh",
+		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-base-version",
 		"exec adf-template sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
 		"exec adf-template sh -c " + image.Debian.ResetBrowser,
 		"exec adf-template sh -c echo " + image.Debian.Version + " > /etc/adf-image-version",
+		"exec adf-template sync",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -72,7 +75,7 @@ func TestEnsureTemplateSkipsProvisionedTemplate(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version + "\n"), nil }
-	if err := testManager(rt).EnsureTemplate(ctx); err != nil {
+	if err := testManager(rt).EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"exec adf-template cat /etc/adf-image-version"}
@@ -85,7 +88,7 @@ func TestEnsureTemplateRestartsNonBranchableTemplate(t *testing.T) {
 	rt := fleettest.New()
 	rt.Machines[TemplateName] = &smolvm.Machine{Name: TemplateName, State: "running", Branchable: false}
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version), nil }
-	if err := testManager(rt).EnsureTemplate(ctx); err != nil {
+	if err := testManager(rt).EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := rt.Calls(); got[0] != "stop adf-template" || got[1] != "start adf-template branchable=true" {
@@ -107,7 +110,7 @@ func TestValidateName(t *testing.T) {
 }
 
 func TestWarmTemplateMissingTellsUserToInit(t *testing.T) {
-	err := testManager(fleettest.New()).WarmTemplate(ctx)
+	err := testManager(fleettest.New()).WarmTemplate(ctx, "")
 	if err == nil || !strings.Contains(err.Error(), "adf init") {
 		t.Fatalf("err = %v, want a hint to run adf init", err)
 	}
@@ -126,7 +129,7 @@ func TestWarmTemplateStartsDesktopAndWaits(t *testing.T) {
 		}
 		return nil, nil
 	}
-	if err := testManager(rt).WarmTemplate(ctx); err != nil {
+	if err := testManager(rt).WarmTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	got := rt.Calls()
@@ -149,7 +152,7 @@ func TestWarmTemplateTimesOut(t *testing.T) {
 	}
 	m := testManager(rt)
 	m.ReadyTimeout = 20 * time.Millisecond
-	if err := m.WarmTemplate(ctx); err == nil {
+	if err := m.WarmTemplate(ctx, ""); err == nil {
 		t.Fatal("expected a timeout error")
 	}
 }
@@ -406,7 +409,7 @@ func TestProgressReportsTemplateSteps(t *testing.T) {
 	}
 	var msgs []string
 	pctx := WithProgress(ctx, func(msg string) { msgs = append(msgs, msg) })
-	if err := testManager(rt).EnsureTemplate(pctx); err != nil {
+	if err := testManager(rt).EnsureTemplate(pctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(msgs, " | ")
@@ -553,13 +556,18 @@ func TestEnsureTemplateUsesPrebuiltImage(t *testing.T) {
 	rt := fleettest.New()
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) { return []byte(image.Debian.Version), nil }
 	m := testManager(rt)
-	m.PrebuiltImage = func(_ context.Context, progress func(string)) (string, error) {
+	var asked string
+	m.PrebuiltImage = func(_ context.Context, o image.OS, progress func(string)) (string, error) {
+		asked = o.Name
 		progress("downloading the desktop image: 50% of 300 MB")
 		return "/cache/adf-desktop.tar.gz", nil
 	}
 	var msgs []string
-	if err := m.EnsureTemplate(WithProgress(ctx, func(msg string) { msgs = append(msgs, msg) })); err != nil {
+	if err := m.EnsureTemplate(WithProgress(ctx, func(msg string) { msgs = append(msgs, msg) }), ""); err != nil {
 		t.Fatal(err)
+	}
+	if asked != image.Default {
+		t.Fatalf("asked for the %q image, want %q", asked, image.Default)
 	}
 	if img := rt.Machines[TemplateName].Image; img != "/cache/adf-desktop.tar.gz" {
 		t.Fatalf("template image = %q", img)
@@ -583,12 +591,12 @@ func TestEnsureTemplateFallsBackWhenPrebuiltIsUnavailable(t *testing.T) {
 		return nil, nil
 	}
 	m := testManager(rt)
-	m.PrebuiltImage = func(context.Context, func(string)) (string, error) { return "", errors.New("404 Not Found") }
-	if err := m.EnsureTemplate(ctx); err != nil {
+	m.PrebuiltImage = func(context.Context, image.OS, func(string)) (string, error) { return "", errors.New("404 Not Found") }
+	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if img := rt.Machines[TemplateName].Image; img != DefaultImage {
-		t.Fatalf("template image = %q, want %q", img, DefaultImage)
+	if img := rt.Machines[TemplateName].Image; img != image.Debian.Base {
+		t.Fatalf("template image = %q, want %q", img, image.Debian.Base)
 	}
 	provisioned := false
 	for _, c := range rt.Calls() {
@@ -618,7 +626,7 @@ func TestWarmTemplateRestartsTemplateThatRefusesCommands(t *testing.T) {
 		}
 		return nil
 	}
-	if err := testManager(rt).WarmTemplate(ctx); err != nil {
+	if err := testManager(rt).WarmTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -642,7 +650,7 @@ func TestWarmTemplateKeepsTemplateWhenTheScriptFails(t *testing.T) {
 		}
 		return nil, nil
 	}
-	err := testManager(rt).WarmTemplate(ctx)
+	err := testManager(rt).WarmTemplate(ctx, "")
 	if err == nil || !strings.Contains(err.Error(), "Xvfb failed") {
 		t.Fatalf("err = %v, want the script's error", err)
 	}
@@ -765,4 +773,146 @@ func TestRestoreRefusedWhenFull(t *testing.T) {
 	if _, ok := rt.Machines["adf-b"]; ok {
 		t.Fatal("a refused restore must not create the machine")
 	}
+}
+
+// guestFiles makes Exec act on a tiny in-memory file system: "cat FILE" reads a file, and
+// "sh -c echo VALUE > FILE" writes one. fail, when set, can fail a command line.
+func guestFiles(rt *fleettest.Fake, files map[string]string, fail func(cmd string) error) {
+	var mu sync.Mutex
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		if fail != nil {
+			if err := fail(strings.Join(argv, " ")); err != nil {
+				return nil, err
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(argv) == 2 && argv[0] == "cat" {
+			v, ok := files[argv[1]]
+			if !ok {
+				return nil, errors.New("cat: " + argv[1] + ": No such file or directory")
+			}
+			return []byte(v + "\n"), nil
+		}
+		if len(argv) == 3 && argv[0] == "sh" && strings.HasPrefix(argv[2], "echo ") {
+			if v, file, ok := strings.Cut(strings.TrimPrefix(argv[2], "echo "), " > "); ok {
+				files[file] = v
+			}
+		}
+		return nil, nil
+	}
+}
+
+func TestEnsureUbuntuTemplateFinishesItsPrebuiltImage(t *testing.T) {
+	rt := fleettest.New()
+	files := map[string]string{"/etc/adf-base-version": image.Ubuntu.Version} // as the Dockerfile leaves it
+	guestFiles(rt, files, nil)
+	m := testManager(rt)
+	var asked string
+	m.PrebuiltImage = func(_ context.Context, o image.OS, _ func(string)) (string, error) {
+		asked = o.Name
+		return "/cache/adf-desktop-ubuntu.tar.gz", nil
+	}
+	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	tpl := rt.Machines["adf-template-ubuntu"]
+	if asked != "ubuntu" || tpl == nil || tpl.Image != "/cache/adf-desktop-ubuntu.tar.gz" {
+		t.Fatalf("asked %q, template %+v", asked, tpl)
+	}
+	if tpl.Labels[LabelRole] != RoleTemplate || tpl.Labels[LabelOS] != "ubuntu" || tpl.Labels[LabelUsed] == "" {
+		t.Fatalf("template labels = %v", tpl.Labels)
+	}
+	want := []string{
+		"create adf-template-ubuntu",
+		"start adf-template-ubuntu branchable=true",
+		"exec adf-template-ubuntu cat /etc/adf-image-version",
+		"exec adf-template-ubuntu cat /etc/adf-base-version",
+		"exec adf-template-ubuntu sh -c cat > /tmp/adf-finish.sh",
+		"exec adf-template-ubuntu sh /tmp/adf-finish.sh",
+		"exec adf-template-ubuntu sh -c cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start",
+		"exec adf-template-ubuntu sh -c " + image.Ubuntu.ResetBrowser,
+		"exec adf-template-ubuntu sh -c echo " + image.Ubuntu.Version + " > /etc/adf-image-version",
+		"exec adf-template-ubuntu sync",
+	}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestEnsureTemplateRetriesOnlyWhatFailed(t *testing.T) {
+	rt := fleettest.New()
+	files := map[string]string{}
+	finishFails := true
+	guestFiles(rt, files, func(cmd string) error {
+		if cmd == "sh /tmp/adf-finish.sh" && finishFails {
+			return errors.New("exit status 100: could not resolve dl.google.com")
+		}
+		return nil
+	})
+	m := testManager(rt)
+	if err := m.EnsureTemplate(ctx, "ubuntu"); err == nil || !strings.Contains(err.Error(), "dl.google.com") {
+		t.Fatalf("err = %v, want the finish script's error", err)
+	}
+	if files["/etc/adf-base-version"] != image.Ubuntu.Version {
+		t.Fatal("setup must be marked done before finish runs")
+	}
+	finishFails = false
+	before := len(rt.Calls())
+	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range rt.Calls()[before:] {
+		if strings.Contains(c, "adf-setup.sh") {
+			t.Fatalf("setup ran again: %q", rt.Calls()[before:])
+		}
+	}
+	if files["/etc/adf-image-version"] != image.Ubuntu.Version {
+		t.Fatal("the retry must finish the template")
+	}
+}
+
+func TestEnsureTemplateRejectsUnknownOS(t *testing.T) {
+	rt := fleettest.New()
+	err := testManager(rt).EnsureTemplate(ctx, "windows")
+	if !errors.Is(err, ErrUnknownOS) || !strings.Contains(err.Error(), "debian, ubuntu") {
+		t.Fatalf("err = %v, want ErrUnknownOS listing the catalog", err)
+	}
+	if len(rt.Calls()) != 0 {
+		t.Fatalf("calls = %q, want none", rt.Calls())
+	}
+}
+
+func TestWarmTemplateMarksOtherTemplatesInUse(t *testing.T) {
+	rt := fleettest.New()
+	ubuntuTemplate(rt, "running")
+	if err := testManager(rt).WarmTemplate(ctx, "ubuntu"); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	if !strings.HasPrefix(got[0], "label adf-template-ubuntu adf.used=") {
+		t.Fatalf("first call = %q, want the template marked in use", got[0])
+	}
+	if last := got[len(got)-1]; last != "exec adf-template-ubuntu env DISPLAY=:1 xdotool search --onlyvisible --class google-chrome" {
+		t.Fatalf("last call = %q, want a wait for Chrome", last)
+	}
+}
+
+func TestStartWaitsForTheDesktopsOwnBrowser(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-u"] = &smolvm.Machine{Name: "adf-u", State: "stopped",
+		Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: "ubuntu"}}
+	if err := testManager(rt).Start(ctx, "u"); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	if last := got[len(got)-1]; last != "exec adf-u env DISPLAY=:1 xdotool search --onlyvisible --class google-chrome" {
+		t.Fatalf("last call = %q, want a wait for Chrome", last)
+	}
+}
+
+func ubuntuTemplate(rt *fleettest.Fake, state string) {
+	name := TemplateFor("ubuntu")
+	rt.Machines[name] = &smolvm.Machine{Name: name, State: state, Branchable: state == "running",
+		Labels: map[string]string{LabelRole: RoleTemplate, LabelOS: "ubuntu", LabelUsed: "1"}}
 }

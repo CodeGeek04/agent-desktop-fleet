@@ -227,7 +227,7 @@ func (s *Server) ensureTemplate(ctx context.Context) error {
 	if s.ensured {
 		return nil
 	}
-	if err := s.fleet.EnsureTemplate(ctx); err != nil {
+	if err := s.fleet.EnsureTemplate(ctx, ""); err != nil {
 		return err
 	}
 	s.ensured = true

@@ -1,0 +1,291 @@
+package fleet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
+)
+
+// TemplateFor returns the machine name of a catalog entry's template. The default entry keeps
+// the name adf used before the catalog existed, so existing templates carry on.
+func TemplateFor(osName string) string {
+	if osName == image.Default {
+		return TemplateName
+	}
+	return TemplateName + "-" + osName
+}
+
+// lookupOS resolves a catalog entry; an empty name means image.Default.
+func lookupOS(name string) (image.OS, error) {
+	o, ok := image.Lookup(name)
+	if !ok {
+		return image.OS{}, fmt.Errorf("%w %q: choose one of %s", ErrUnknownOS, name, strings.Join(image.Names(), ", "))
+	}
+	return o, nil
+}
+
+// osOf returns a machine's catalog entry from its adf.os label. Machines made before the
+// catalog have no label and are the default entry, as are entries this adf does not know.
+func osOf(mc smolvm.Machine) image.OS {
+	if o, ok := image.Lookup(mc.Labels[LabelOS]); ok {
+		return o
+	}
+	o, _ := image.Lookup(image.Default)
+	return o
+}
+
+// templateLock returns the lock that serializes work on one template. Tool calls may arrive
+// concurrently, and building one entry's template must not hold up creates from another.
+func (m *Manager) templateLock(name string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.templates == nil {
+		m.templates = map[string]*sync.Mutex{}
+	}
+	l, ok := m.templates[name]
+	if !ok {
+		l = &sync.Mutex{}
+		m.templates[name] = l
+	}
+	return l
+}
+
+func unixNow() string { return strconv.FormatInt(time.Now().Unix(), 10) }
+
+// touchTemplate records that a template other than the default's is in use now, so the idle
+// loop leaves it running (see StopIdleTemplates).
+func (m *Manager) touchTemplate(ctx context.Context, o image.OS, name string) error {
+	if o.Name == image.Default {
+		return nil
+	}
+	if err := m.RT.SetLabels(ctx, name, map[string]string{LabelUsed: unixNow()}); err != nil {
+		return fmt.Errorf("mark template %s in use: %w", name, err)
+	}
+	return nil
+}
+
+// ensureBranchSource leaves the template running with --branchable.
+func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) error {
+	if t.State == "running" && t.Branchable {
+		return nil
+	}
+	if t.State == "running" {
+		if err := m.RT.Stop(ctx, t.Name); err != nil {
+			return fmt.Errorf("stop template: %w", err)
+		}
+	}
+	m.logf(ctx, "starting template %s (the first start downloads the base image)", t.Name)
+	if err := m.RT.Start(ctx, t.Name, true); err != nil {
+		return fmt.Errorf("start template: %w", err)
+	}
+	return nil
+}
+
+// EnsureTemplate creates and provisions a catalog entry's template if needed (osName; empty
+// means image.Default) and leaves it running as a branch source.
+func (m *Manager) EnsureTemplate(ctx context.Context, osName string) error {
+	o, err := lookupOS(osName)
+	if err != nil {
+		return err
+	}
+	name := TemplateFor(o.Name)
+	lock := m.templateLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+	t, err := m.find(ctx, name)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		img := o.Base
+		if m.PrebuiltImage != nil {
+			path, err := m.PrebuiltImage(ctx, o, func(msg string) { m.logf(ctx, "%s", msg) })
+			switch {
+			case err != nil:
+				m.logf(ctx, "prebuilt desktop image unavailable (%v); building it from %s instead", err, o.Base)
+			case path != "":
+				img = path
+			}
+		}
+		m.logf(ctx, "creating template %s from %s", name, img)
+		labels := map[string]string{LabelRole: RoleTemplate, LabelOS: o.Name}
+		if o.Name != image.Default {
+			labels[LabelUsed] = unixNow()
+		}
+		err := m.RT.Create(ctx, smolvm.CreateOpts{
+			Name: name, Image: img, CPUs: 2, MemoryMiB: 2048, OverlayGiB: 8, Net: true, Labels: labels,
+		})
+		if err != nil {
+			return fmt.Errorf("create template: %w", err)
+		}
+		t = &smolvm.Machine{Name: name, State: "stopped", Labels: labels}
+	} else if err := m.touchTemplate(ctx, o, name); err != nil {
+		return err
+	}
+	if err := m.ensureBranchSource(ctx, t); err != nil {
+		return err
+	}
+	return m.provision(ctx, o, name)
+}
+
+type step struct {
+	stdin string
+	argv  []string
+}
+
+func (m *Manager) runSteps(ctx context.Context, machine string, steps ...step) error {
+	for _, s := range steps {
+		var in io.Reader
+		if s.stdin != "" {
+			in = strings.NewReader(s.stdin)
+		}
+		if _, err := m.RT.Exec(ctx, machine, in, s.argv...); err != nil {
+			return fmt.Errorf("provision template (%s): %w", strings.Join(s.argv, " "), err)
+		}
+	}
+	return nil
+}
+
+// versionIs reports whether file in the guest holds want.
+func (m *Manager) versionIs(ctx context.Context, machine, file, want string) bool {
+	out, err := m.RT.Exec(ctx, machine, nil, "cat", file)
+	return err == nil && strings.TrimSpace(string(out)) == want
+}
+
+// provision installs a catalog entry's desktop into its running template, skipping what is
+// done: /etc/adf-image-version marks a finished template, and /etc/adf-base-version marks one
+// whose Setup already ran (a prebuilt image, or an earlier attempt whose Finish failed).
+func (m *Manager) provision(ctx context.Context, o image.OS, name string) error {
+	if m.versionIs(ctx, name, "/etc/adf-image-version", o.Version) {
+		return nil
+	}
+	if !m.versionIs(ctx, name, "/etc/adf-base-version", o.Version) {
+		m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
+		err := m.runSteps(ctx, name,
+			step{o.Setup, []string{"sh", "-c", "cat > /tmp/adf-setup.sh"}},
+			step{"", []string{"sh", "/tmp/adf-setup.sh"}},
+			step{"", []string{"sh", "-c", "echo " + o.Version + " > /etc/adf-base-version"}},
+		)
+		if err != nil {
+			return err
+		}
+	}
+	if o.Finish != "" {
+		m.logf(ctx, "finishing the %s desktop on this computer (one time, about a minute)", o.Name)
+		err := m.runSteps(ctx, name,
+			step{o.Finish, []string{"sh", "-c", "cat > /tmp/adf-finish.sh"}},
+			step{"", []string{"sh", "/tmp/adf-finish.sh"}},
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return m.runSteps(ctx, name,
+		step{o.Start, []string{"sh", "-c", "cat > /usr/local/bin/desktop-start && chmod 755 /usr/local/bin/desktop-start"}},
+		step{"", []string{"sh", "-c", o.ResetBrowser}},
+		step{"", []string{"sh", "-c", "echo " + o.Version + " > /etc/adf-image-version"}},
+		// Flush to disk now: a forced stop (see restartTemplate) loses writes the guest has not synced,
+		// and a template left with an empty desktop-start could not start its desktop.
+		step{"", []string{"sync"}},
+	)
+}
+
+// WarmTemplate makes sure a catalog entry's template runs as a branch source with its desktop
+// up, so every branch starts with a ready desktop.
+func (m *Manager) WarmTemplate(ctx context.Context, osName string) error {
+	o, err := lookupOS(osName)
+	if err != nil {
+		return err
+	}
+	name := TemplateFor(o.Name)
+	lock := m.templateLock(name)
+	lock.Lock()
+	defer lock.Unlock()
+	t, err := m.find(ctx, name)
+	if err != nil {
+		return err
+	}
+	if t == nil {
+		return fmt.Errorf("no %s desktop template yet: run 'adf init --os %s' first", o.Name, o.Name)
+	}
+	if err := m.touchTemplate(ctx, o, name); err != nil {
+		return err
+	}
+	if err := m.ensureBranchSource(ctx, t); err != nil {
+		return err
+	}
+	_, err = m.RT.Exec(ctx, name, nil, "desktop-start")
+	var se *smolvm.Error
+	if errors.As(err, &se) {
+		// smolvm itself refused, rather than the script failing inside the guest. A template
+		// left running by an older smolvm does this after an upgrade ("image not found").
+		// Desktops branched from it keep running when it restarts, so restart it once.
+		m.logf(ctx, "the template did not take a command (%v); restarting it", err)
+		if rerr := m.restartTemplate(ctx, name); rerr != nil {
+			return fmt.Errorf("start template desktop: %w (restarting the template also failed: %v)", err, rerr)
+		}
+		_, err = m.RT.Exec(ctx, name, nil, "desktop-start")
+	}
+	if err != nil {
+		return fmt.Errorf("start template desktop: %w", err)
+	}
+	return m.waitDesktopReady(ctx, name, o.WindowClass)
+}
+
+// restartTemplate stops a template, forcing it when a clean stop fails, and starts it again as
+// a branch source. The template holds no work of its own: everything it needs is provisioned
+// on its disk, which a forced stop keeps.
+func (m *Manager) restartTemplate(ctx context.Context, name string) error {
+	if err := m.RT.Stop(ctx, name); err != nil {
+		m.logf(ctx, "stopping the template failed (%v); forcing it", err)
+		if err := m.RT.ForceStop(ctx, name); err != nil {
+			return fmt.Errorf("stop template: %w", err)
+		}
+	}
+	if err := m.RT.Start(ctx, name, true); err != nil {
+		return fmt.Errorf("start template: %w", err)
+	}
+	return nil
+}
+
+// waitDesktopReady polls until the browser (X window class) has a visible window. If the
+// first poll already succeeds the desktop was warm and no settle time is added.
+func (m *Manager) waitDesktopReady(ctx context.Context, machine, class string) error {
+	deadline := time.Now().Add(m.ReadyTimeout)
+	for attempt := 1; ; attempt++ {
+		_, err := m.RT.Exec(ctx, machine, nil,
+			"env", "DISPLAY="+image.Display, "xdotool", "search", "--onlyvisible", "--class", class)
+		if err == nil {
+			if attempt == 1 {
+				return nil
+			}
+			return sleepCtx(ctx, m.Settle)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("desktop in %s not ready after %s: %w", machine, m.ReadyTimeout, err)
+		}
+		if err := sleepCtx(ctx, m.Poll); err != nil {
+			return err
+		}
+	}
+}
+
+// TemplateState returns the default entry's template state, or "missing" before the first build.
+func (m *Manager) TemplateState(ctx context.Context) (string, error) {
+	t, err := m.find(ctx, TemplateName)
+	if err != nil {
+		return "", err
+	}
+	if t == nil {
+		return "missing", nil
+	}
+	return t.State, nil
+}

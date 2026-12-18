@@ -36,10 +36,10 @@ func TestFleetEndToEnd(t *testing.T) {
 	defer cancel()
 	m := fleet.NewManager(smolvm.New(smolvmBin(t), runner.Exec{}), os.Stderr)
 
-	if err := m.EnsureTemplate(ctx); err != nil {
+	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.WarmTemplate(ctx); err != nil {
+	if err := m.WarmTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -107,7 +107,7 @@ func TestPauseSaveAndRestore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	m := fleet.NewManager(smolvm.New(smolvmBin(t), runner.Exec{}), os.Stderr)
-	if err := m.EnsureTemplate(ctx); err != nil {
+	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"it-save", "it-restored"} {
