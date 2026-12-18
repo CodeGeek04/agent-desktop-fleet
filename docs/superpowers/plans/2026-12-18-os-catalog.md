@@ -709,7 +709,7 @@ jobs:
           rest="${GITHUB_REF_NAME#image-}"
           version="${rest##*v}"
           case "$rest" in
-            v*) os=debian; prefix="adf-desktop-v" ;;
+            v[0-9]*) os=debian; prefix="adf-desktop-v" ;; # image-vN: no OS part (the default entry)
             *) os="${rest%-v*}"; prefix="adf-desktop-${os}-v" ;;
           esac
           test -f "internal/image/${os}/Dockerfile"
@@ -748,7 +748,7 @@ jobs:
 for tag in image-v4 image-ubuntu-v1; do
   GITHUB_REF_NAME=$tag sh -c '
     rest="${GITHUB_REF_NAME#image-}"; version="${rest##*v}"
-    case "$rest" in v*) os=debian; prefix="adf-desktop-v" ;; *) os="${rest%-v*}"; prefix="adf-desktop-${os}-v" ;; esac
+    case "$rest" in v[0-9]*) os=debian; prefix="adf-desktop-v" ;; *) os="${rest%-v*}"; prefix="adf-desktop-${os}-v" ;; esac
     test -f "internal/image/${os}/Dockerfile" && echo "$os $version ${prefix}${version}-linux-arm64.tar"'
 done
 ```
@@ -3447,7 +3447,24 @@ Replace the `ADF_IDLE_PAUSE` and `ADF_IMAGE` rows with:
 | `ADF_IMAGE_UBUNTU` | prebuilt | the same for the Ubuntu template (`build` uses `ubuntu:26.04`) |
 ```
 
-- [ ] **Step 6: The skill**
+- [ ] **Step 6: README releases paragraph**
+
+In the Build from source section, replace:
+
+```markdown
+Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
+`image-vN` tag (matching `image.Version`) to publish the prebuilt desktop image.
+```
+
+with:
+
+```markdown
+Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
+`image-vN` tag (matching `image.Debian.Version`) to publish the prebuilt Debian desktop image, or
+`image-NAME-vN` (such as `image-ubuntu-v1`, matching `image.Ubuntu.Version`) for another OS.
+```
+
+- [ ] **Step 7: The skill**
 
 In `skills/adf-desktops/SKILL.md`, replace the sentence `adf gives you sandboxed Linux desktops (1280x800, Firefox, Debian) through its MCP tools.` with:
 
@@ -3465,7 +3482,7 @@ grep -rn -i "firefox" README.md skills plugin .claude-plugin internal/mcpserver 
 
 Expected: the skills test passes, and the last `grep` prints nothing that still claims every desktop has Firefox.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```sh
 git add README.md skills/adf-desktops/SKILL.md plugin/skills/adf-desktops/SKILL.md
