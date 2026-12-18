@@ -503,7 +503,7 @@ Expected: a version line.
 This creates one desktop named `bc-check` on this Mac and deletes it at the end. It does not restart adf, the template or any other desktop.
 
 ```bash
-cat > /tmp/bc-check.mjs <<'EOF'
+cat > ~/Desktop/personal/adf-platform/apps/worker/bc-check.mjs <<'EOF'
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import WebSocket from "ws";
@@ -527,9 +527,9 @@ try {
   await c.close();
 }
 EOF
-cd ~/Desktop/personal/adf-platform/apps/worker && node /tmp/bc-check.mjs
+cd ~/Desktop/personal/adf-platform/apps/worker && node bc-check.mjs; rm bc-check.mjs
 ```
-(Run it from the platform's worker folder so `@modelcontextprotocol/sdk` and `ws` resolve; `ws` is added there by the platform's plan 2b, Task 2. If it is not there yet, run `pnpm add ws` in a scratch folder with the MCP SDK instead.)
+(The script sits in the platform's worker folder because Node resolves `@modelcontextprotocol/sdk` and `ws` from the script's own folder; `ws` is added there by the platform's plan 2b, Task 2, which comes before this check. The script is deleted right after; do not commit it.)
 Expected: the create line with `browser control: ws://127.0.0.1:NNNNN/session`, then `browser: firefox 153.x`. Then `adf ls` shows no `bc-check`.
 
 - [ ] **Step 4: Commit**
