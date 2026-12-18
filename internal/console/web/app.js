@@ -355,12 +355,8 @@ function renderRoom() {
     return li;
   }));
 
-  $("template-note").textContent = {
-    running: "Template ready",
-    stopped: "Template stopped; it starts with the next new desktop",
-    missing: "The first new desktop builds the template (1 to 2 minutes)",
-  }[s.template] || `Template ${s.template}`;
   renderOSPicker(s);
+  renderTemplateNote();
   $("idle-note").textContent = s.idle_pause_seconds > 0
     ? `Idle desktops pause after ${humanSeconds(s.idle_pause_seconds)}`
     : "Idle desktops are not paused";
@@ -370,18 +366,44 @@ function renderRoom() {
 }
 
 // The OS picker lists the catalog the server reports. It is filled once, and only shown when
-// there is more than one entry.
+// there is more than one entry. The server names the default; older servers do not, so the first
+// entry stands in.
 function renderOSPicker(s) {
   const select = $("create-os");
-  if (select.options.length || !s.catalog) return;
+  if (select.options.length || !s.catalog || !s.catalog.length) return;
   for (const o of s.catalog) {
     const opt = el("option", "", o.name);
     opt.value = o.name;
     opt.title = o.summary;
     select.append(opt);
   }
+  select.value = s.default || s.catalog[0].name;
   select.hidden = s.catalog.length < 2;
 }
+
+// The toolbar note describes the template of the OS chosen in the picker, with its summary when
+// the picker is shown. Servers without per-OS templates report only the default one.
+function renderTemplateNote() {
+  const s = state.status;
+  if (!s) return;
+  const select = $("create-os");
+  const os = select.value;
+  const entry = (s.catalog || []).find((o) => o.name === os);
+  const summary = entry ? entry.summary : "";
+  select.title = summary;
+  $("create-os-summary").textContent = summary;
+  const tpl = (s.templates || []).find((t) => t.os === os);
+  const tstate = tpl ? tpl.state : s.template;
+  const text = {
+    running: "template ready",
+    stopped: "template stopped, starts with the next desktop",
+    missing: "template not built yet",
+  }[tstate] || `template ${tstate}`;
+  const note = select.hidden || !summary ? text : `${summary} \u00b7 ${text}`;
+  $("template-note").textContent = note.charAt(0).toUpperCase() + note.slice(1);
+}
+
+$("create-os").addEventListener("change", renderTemplateNote);
 
 // Focused view
 

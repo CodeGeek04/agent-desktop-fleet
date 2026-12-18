@@ -135,6 +135,7 @@ func TestStatus(t *testing.T) {
 		Template  string
 		Templates []struct{ OS, State string }
 		Catalog   []struct{ Name, Summary string }
+		Default   string
 	}
 	decode(t, do(t, ts, "GET", "/api/status", "", true), &out)
 	if out.Template != "running" {
@@ -143,6 +144,9 @@ func TestStatus(t *testing.T) {
 	if len(out.Templates) != 2 || out.Templates[0].OS != "debian" || out.Templates[0].State != "running" ||
 		out.Templates[1].OS != "ubuntu" || out.Templates[1].State != "missing" {
 		t.Fatalf("templates = %+v", out.Templates)
+	}
+	if out.Default != "debian" {
+		t.Fatalf("default = %q", out.Default)
 	}
 	if len(out.Catalog) != 2 || out.Catalog[0].Name != "debian" || out.Catalog[1].Name != "ubuntu" || out.Catalog[1].Summary == "" {
 		t.Fatalf("catalog = %+v", out.Catalog)
@@ -231,8 +235,12 @@ func TestCreateDesktop(t *testing.T) {
 		t.Fatal("desktop b was not created")
 	}
 	ev := rec.all()
-	if len(ev) != 1 || ev[0].Action != "create_desktop" || ev[0].Source != activity.SourceConsole || !ev[0].OK {
+	if len(ev) != 1 || ev[0].Action != "create_desktop" || ev[0].Source != activity.SourceConsole || !ev[0].OK || ev[0].Detail != "debian" {
 		t.Fatalf("events = %+v", ev)
+	}
+	// A client that sends no os gets the default.
+	if m := rt.Machines["adf-b"]; m.Labels[fleet.LabelOS] != "debian" {
+		t.Fatalf("machine = %+v", m)
 	}
 }
 
@@ -285,11 +293,17 @@ func TestCreateDesktopWithOS(t *testing.T) {
 	if got["a"] != "debian" || got["u"] != "ubuntu" {
 		t.Fatalf("OS by desktop = %v", got)
 	}
-	if res := do(t, ts, "POST", "/api/desktops", `{"name":"w","os":"windows"}`, true); res.StatusCode != http.StatusBadRequest {
-		t.Fatalf("unknown os: status = %d", res.StatusCode)
+	before := len(rt.Calls())
+	for _, body := range []string{`{"name":"w","os":"windows"}`, `{"name":"w","os":"Ubuntu"}`} {
+		if res := do(t, ts, "POST", "/api/desktops", body, true); res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d", body, res.StatusCode)
+		}
 	}
-	if countCalls(rt, "adf-w") != 0 {
-		t.Fatal("an unknown os must not create anything")
+	if n := len(rt.Calls()) - before; n != 0 {
+		t.Fatalf("an unknown os made runtime calls: %v", rt.Calls()[before:])
+	}
+	if ev := rec.all(); len(ev) != 1 {
+		t.Fatalf("an unknown os was recorded: %+v", ev)
 	}
 }
 

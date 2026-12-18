@@ -241,6 +241,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"capacity":           capacity,
 		"templates":          capacity.Templates,
 		"catalog":            catalog,
+		"default":            image.Default,
 		"idle_pause_seconds": int(s.opts.IdlePause.Seconds()),
 		"adf_path":           s.opts.AdfPath,
 		"pause_unsupported":  s.fleet.PauseUnsupported,
