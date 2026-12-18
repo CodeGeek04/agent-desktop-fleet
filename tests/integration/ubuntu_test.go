@@ -137,6 +137,22 @@ func TestUbuntuDesktop(t *testing.T) {
 	if _, err := m.Computer("it-u2").Screenshot(ctx); err != nil {
 		t.Fatalf("a desktop must keep running after its template stops: %v", err)
 	}
+	// With its template stopped, a desktop can still be paused and started, and stopped and started.
+	if err := m.Pause(ctx, "it-u2"); err != nil {
+		t.Fatalf("pause with the template stopped: %v", err)
+	}
+	if err := m.Start(ctx, "it-u2"); err != nil {
+		t.Fatalf("start after a pause with the template stopped: %v", err)
+	}
+	if err := m.Stop(ctx, "it-u2"); err != nil {
+		t.Fatalf("stop with the template stopped: %v", err)
+	}
+	if err := m.Start(ctx, "it-u2"); err != nil {
+		t.Fatalf("start after a stop with the template stopped: %v", err)
+	}
+	if _, err := m.Computer("it-u2").Screenshot(ctx); err != nil {
+		t.Fatalf("screenshot after pause/start and stop/start with the template stopped: %v", err)
+	}
 	begin = time.Now()
 	if _, err := m.CreateDesktop(ctx, "it-u3", "ubuntu"); err != nil {
 		t.Fatal(err)
