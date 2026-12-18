@@ -37,6 +37,20 @@ if ! pgrep -x chrome >/dev/null; then
   fi
   as_adf nohup google-chrome-stable --no-first-run --no-default-browser-check --password-store=basic \
     --hide-crash-restore-bubble --start-maximized about:blank >/tmp/chrome.log 2>&1 &
+  # Give Chrome the keyboard once its window shows. It can map before xfwm4 manages it, and
+  # then nothing has focus, so typed keys would go nowhere.
+  (
+    i=0
+    while [ "$i" -lt 100 ]; do
+      w="$(xdotool search --onlyvisible --class google-chrome 2>/dev/null | head -n 1)"
+      if [ -n "$w" ]; then
+        xdotool windowactivate "$w"
+        break
+      fi
+      i=$((i + 1))
+      sleep 0.1
+    done
+  ) >/dev/null 2>&1 &
 fi
 
 echo "desktop started on DISPLAY=:1 (${GEOMETRY})"
