@@ -615,13 +615,14 @@ func HumanBytes(b int64) string {
 
 // Capacity is how full the host is and how many more desktops fit.
 type Capacity struct {
-	Host        host.Stats `json:"host"`
-	HostKnown   bool       `json:"host_known"`
-	Limits      Limits     `json:"limits"`
-	Running     int        `json:"running"`
-	Paused      int        `json:"paused"`
-	Stopped     int        `json:"stopped"`
-	MoreThatFit int        `json:"more_that_fit"` // -1 when unknown
+	Host        host.Stats       `json:"host"`
+	HostKnown   bool             `json:"host_known"`
+	Limits      Limits           `json:"limits"`
+	Running     int              `json:"running"`
+	Paused      int              `json:"paused"`
+	Stopped     int              `json:"stopped"`
+	MoreThatFit int              `json:"more_that_fit"` // -1 when unknown
+	Templates   []TemplateStatus `json:"templates"`
 }
 
 // Capacity reports host memory and CPU, desktops by state, and how many more fit now.
@@ -630,7 +631,7 @@ func (m *Manager) Capacity(ctx context.Context) (Capacity, error) {
 	if err != nil {
 		return Capacity{}, err
 	}
-	c := Capacity{Limits: m.Limits, MoreThatFit: -1}
+	c := Capacity{Limits: m.Limits, MoreThatFit: -1, Templates: templatesIn(ms)}
 	for _, mc := range ms {
 		if !isDesktop(mc) {
 			continue

@@ -62,10 +62,12 @@ func cuaServerCommand(a *app) *cobra.Command {
 			}
 			opts := cuaserver.Options{Token: token, Desktop: desktop, NamePrefix: prefix, Version: version, Log: cmd.ErrOrStderr()}
 			ctx := cmd.Context()
+			logPath := ""
 			if log := activityLog(); log != nil {
 				opts.Activity = log // assigned only when non-nil, so the interface is never a typed nil
-				go runIdlePauser(ctx, a.fleet, log.Path, idle)
+				logPath = log.Path
 			}
+			go runIdlePauser(ctx, a.fleet, logPath, idle)
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				return fmt.Errorf("listen on %s: %w (pass --addr to use another port)", addr, err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1270,5 +1271,75 @@ func TestListReportsEachDesktopsOS(t *testing.T) {
 	}
 	if got["old"] != "debian" || got["u"] != "ubuntu" {
 		t.Fatalf("OS by desktop = %v", got)
+	}
+}
+
+func TestTemplatesReportsEveryEntry(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	ts, err := testManager(rt).Templates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []TemplateStatus{{OS: "debian", State: "running"}, {OS: "ubuntu", State: "missing"}}
+	if !reflect.DeepEqual(ts, want) {
+		t.Fatalf("templates = %+v, want %+v", ts, want)
+	}
+	c, err := testManager(rt).Capacity(ctx)
+	if err != nil || !reflect.DeepEqual(c.Templates, want) {
+		t.Fatalf("capacity templates = %+v (err %v), want %+v", c.Templates, err, want)
+	}
+}
+
+func TestStopIdleTemplates(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name     string
+		used     string // adf.used label of the Ubuntu template; "" means none
+		state    string
+		idle     time.Duration
+		wantStop bool
+	}{
+		{"idle", strconv.FormatInt(now.Add(-20*time.Minute).Unix(), 10), "running", 10 * time.Minute, true},
+		{"recently used", strconv.FormatInt(now.Add(-time.Minute).Unix(), 10), "running", 10 * time.Minute, false},
+		{"never marked", "", "running", 10 * time.Minute, true},
+		{"already stopped", "1", "stopped", 10 * time.Minute, false},
+		{"turned off", "1", "running", 0, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rt := fleettest.New()
+			rt.Machines[TemplateName] = &smolvm.Machine{Name: TemplateName, State: "running", Branchable: true,
+				Labels: map[string]string{LabelRole: RoleTemplate}} // the default template is never stopped
+			ubuntuTemplate(rt, c.state)
+			if c.used == "" {
+				delete(rt.Machines["adf-template-ubuntu"].Labels, LabelUsed)
+			} else {
+				rt.Machines["adf-template-ubuntu"].Labels[LabelUsed] = c.used
+			}
+			stopped, err := testManager(rt).StopIdleTemplates(ctx, c.idle, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCalls := []string(nil)
+			wantStopped := []string(nil)
+			if c.wantStop {
+				wantCalls, wantStopped = []string{"stop adf-template-ubuntu"}, []string{"ubuntu"}
+			}
+			if !reflect.DeepEqual(rt.Calls(), wantCalls) || !reflect.DeepEqual(stopped, wantStopped) {
+				t.Fatalf("calls = %q, stopped = %q; want %q, %q", rt.Calls(), stopped, wantCalls, wantStopped)
+			}
+		})
+	}
+}
+
+func TestStopIdleTemplatesLeavesDesktopsAlone(t *testing.T) {
+	rt := fleettest.New()
+	// A desktop named template-ubuntu, made before such names were reserved.
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+	stopped, err := testManager(rt).StopIdleTemplates(ctx, time.Minute, time.Now())
+	if err != nil || len(stopped) != 0 || len(rt.Calls()) != 0 {
+		t.Fatalf("stopped = %q, calls = %q, err = %v", stopped, rt.Calls(), err)
 	}
 }

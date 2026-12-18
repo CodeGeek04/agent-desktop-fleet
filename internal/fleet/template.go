@@ -341,3 +341,76 @@ func (m *Manager) TemplateState(ctx context.Context) (string, error) {
 	}
 	return t.State, nil
 }
+
+// TemplateStatus is one catalog entry's template.
+type TemplateStatus struct {
+	OS    string `json:"os"`
+	State string `json:"state"` // "missing" before the first build, else the runtime state
+}
+
+// Templates reports every catalog entry's template, in catalog order.
+func (m *Manager) Templates(ctx context.Context) ([]TemplateStatus, error) {
+	ms, err := m.RT.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return templatesIn(ms), nil
+}
+
+func templatesIn(ms []smolvm.Machine) []TemplateStatus {
+	out := make([]TemplateStatus, 0, len(image.Catalog))
+	for _, o := range image.Catalog {
+		st := TemplateStatus{OS: o.Name, State: "missing"}
+		if t := findIn(ms, TemplateFor(o.Name)); t != nil {
+			st.State = t.State
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// StopIdleTemplates stops the running templates of entries other than the default that no
+// create has used for idle, and reports those entries. The default template keeps running, so
+// most creates stay fast. Desktops branched from a template keep running when it stops; the
+// next create from it starts it again, which takes a few seconds more. idle 0 does nothing.
+func (m *Manager) StopIdleTemplates(ctx context.Context, idle time.Duration, now time.Time) ([]string, error) {
+	if idle <= 0 {
+		return nil, nil
+	}
+	ms, err := m.RT.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stopped []string
+	for _, o := range image.Catalog {
+		name := TemplateFor(o.Name)
+		if o.Name == image.Default || !templateIdle(findIn(ms, name), idle, now) {
+			continue
+		}
+		lock := m.templateLock(name)
+		lock.Lock()
+		// Read the template again: a create, possibly in another adf process, may have just used it.
+		t, err := m.find(ctx, name)
+		if err == nil && templateIdle(t, idle, now) {
+			m.logf(ctx, "stopping the idle %s template (no new desktop for %s)", o.Name, idle)
+			if err := m.RT.Stop(ctx, name); err != nil {
+				m.logf(ctx, "could not stop the %s template: %v", o.Name, err)
+			} else {
+				stopped = append(stopped, o.Name)
+			}
+		}
+		lock.Unlock()
+	}
+	return stopped, nil
+}
+
+// templateIdle reports whether t is a running template last used at least idle before now. A
+// template with no usable adf.used label counts as idle. A machine at a template's name that is
+// not a template (a desktop named template-ubuntu, made before such names were reserved) never is.
+func templateIdle(t *smolvm.Machine, idle time.Duration, now time.Time) bool {
+	if t == nil || t.State != "running" || t.Labels[LabelRole] != RoleTemplate {
+		return false
+	}
+	used, err := strconv.ParseInt(t.Labels[LabelUsed], 10, 64)
+	return err != nil || now.Sub(time.Unix(used, 0)) >= idle
+}

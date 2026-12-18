@@ -55,10 +55,11 @@ func idleFromEnv() (time.Duration, error) {
 	return d, nil
 }
 
-// runIdlePauser pauses idle desktops once a minute until ctx is done. It needs the activity
-// log to know when desktops were last used, so it does nothing without one.
+// runIdlePauser, once a minute until ctx is done, pauses idle desktops and stops templates
+// other than the default that no create has used for idle. Pausing desktops needs the
+// activity log (logPath) to know when they were last used; stopping templates does not.
 func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle time.Duration) {
-	if idle <= 0 || logPath == "" {
+	if idle <= 0 {
 		return
 	}
 	ticker := time.NewTicker(time.Minute)
@@ -68,8 +69,11 @@ func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle t
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			last, _ := activity.LastActive(logPath)
-			_, _ = f.PauseIdle(ctx, last, idle, time.Now())
+			if logPath != "" {
+				last, _ := activity.LastActive(logPath)
+				_, _ = f.PauseIdle(ctx, last, idle, time.Now())
+			}
+			_, _ = f.StopIdleTemplates(ctx, idle, time.Now())
 		}
 	}
 }
