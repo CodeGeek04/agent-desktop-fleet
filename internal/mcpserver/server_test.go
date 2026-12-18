@@ -486,3 +486,83 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestCreateDesktopWithBrowserControl(t *testing.T) {
+	rt := newTestRuntime()
+	cs := connect(t, rt)
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if !strings.Contains(text(res), "browser control: ws://127.0.0.1:") {
+		t.Fatalf("text = %q", text(res))
+	}
+	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "publish adf-a ") {
+		t.Fatal("no port was published")
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	var out struct {
+		Desktops []struct {
+			Name    string `json:"name"`
+			BidiURL string `json:"bidi_url"`
+		} `json:"desktops"`
+	}
+	b, _ := json.Marshal(list.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Desktops) != 1 || !strings.HasPrefix(out.Desktops[0].BidiURL, "ws://127.0.0.1:") || !strings.HasSuffix(out.Desktops[0].BidiURL, "/session") {
+		t.Fatalf("list = %+v", out)
+	}
+}
+
+func TestCreateDesktopWithoutBrowserControlLeavesFirefoxAlone(t *testing.T) {
+	rt := newTestRuntime()
+	cs := connect(t, rt)
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a"})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if strings.Contains(text(res), "browser control") {
+		t.Fatalf("text = %q", text(res))
+	}
+	for _, c := range rt.Calls() {
+		if strings.Contains(c, "publish") || strings.Contains(c, "remote-debugging-port") {
+			t.Fatalf("unexpected call %q", c)
+		}
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	b, _ := json.Marshal(list.StructuredContent)
+	if strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
+	}
+}
+
+func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
+	rt := newTestRuntime()
+	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
+	cs := connect(t, rt)
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	if !res.IsError || !strings.Contains(text(res), "browser control failed") || !strings.Contains(text(res), `"a"`) {
+		t.Fatalf("res = %v %q", res.IsError, text(res))
+	}
+}
+
+func TestCreateDesktopActivityDetail(t *testing.T) {
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"name": "a", "browser_control": true}, "browser control"},
+		{map[string]any{"name": "b"}, ""},
+	} {
+		rec := &memRecorder{}
+		cs := connectWith(t, newTestRuntime(), Options{Version: "test", Activity: rec})
+		if res := call(t, cs, "create_desktop", tc.args); res.IsError {
+			t.Fatal(text(res))
+		}
+		if ev := rec.all(); len(ev) != 1 || ev[0].Detail != tc.want {
+			t.Fatalf("events = %+v, want detail %q", ev, tc.want)
+		}
+	}
+}

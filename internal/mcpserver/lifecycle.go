@@ -13,6 +13,8 @@ import (
 type desktopInfo struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+	// BidiURL is set only for a desktop with browser control.
+	BidiURL string `json:"bidi_url,omitempty"`
 }
 
 type listOut struct {
@@ -23,10 +25,25 @@ type nameIn struct {
 	Name string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
 }
 
+type createIn struct {
+	Name           string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
+	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"also let this computer drive and watch the desktop's Firefox over WebDriver BiDi (for recording network requests and console messages). Sites can tell such a browser is automated. It works only while the desktop keeps running: after a stop and start, Firefox runs without it. Connect to the reported ws URL with the header Host: 127.0.0.1:9222"`
+}
+
+func createName(in createIn) string { return in.Name }
+
+func createDetail(in createIn) string {
+	if in.BrowserControl {
+		return "browser control"
+	}
+	return ""
+}
+
 func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "list_desktops",
-		Description: "List all desktops with their state (running or stopped).",
+		Name: "list_desktops",
+		Description: "List all desktops with their state (running or stopped). A desktop with browser control also shows bidi_url, " +
+			"which works only while it has run since browser control was turned on (a stop and start ends it).",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.listDesktops)
 
@@ -36,7 +53,7 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 			"Each desktop is an isolated microVM. The very first call on a machine builds the desktop " +
 			"template, which takes one to two minutes; later calls take about a second.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-	}, recorded(t, "create_desktop", nameOf, nil, t.createDesktop))
+	}, recorded(t, "create_desktop", createName, createDetail, t.createDesktop))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "pause_desktop",
@@ -73,12 +90,16 @@ func (t *tools) listDesktops(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 	}
 	out := listOut{Desktops: []desktopInfo{}}
 	for _, d := range ds {
-		out.Desktops = append(out.Desktops, desktopInfo{Name: d.Name, State: d.State})
+		info := desktopInfo{Name: d.Name, State: d.State}
+		if d.BrowserPort != 0 {
+			info.BidiURL = bidiURL(d.BrowserPort)
+		}
+		out.Desktops = append(out.Desktops, info)
 	}
 	return nil, out, nil
 }
 
-func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
+func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 	ctx, stop := withProgress(ctx, req)
 	defer stop()
 	start := time.Now()
@@ -89,8 +110,18 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, nil, err
 	}
 	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond))
+	if in.BrowserControl {
+		port, err := t.fleet.EnableBrowserControl(ctx, in.Name)
+		if err != nil {
+			// The desktop works without it; say so rather than leave a desktop the caller does not know about.
+			return nil, nil, fmt.Errorf("created desktop %q, but browser control failed (delete it or use it without): %w", in.Name, err)
+		}
+		note += fmt.Sprintf("\nbrowser control: %s (send the header Host: 127.0.0.1:9222; it ends if the desktop is stopped and started)", bidiURL(port))
+	}
 	return t.withScreenshot(ctx, in.Name, nil, 0, note)
 }
+
+func bidiURL(port int) string { return fmt.Sprintf("ws://127.0.0.1:%d/session", port) }
 
 func (t *tools) deleteDesktop(ctx context.Context, _ *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
 	if err := t.fleet.Delete(ctx, in.Name); err != nil {
