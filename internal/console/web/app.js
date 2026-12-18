@@ -250,6 +250,9 @@ function updateTile(tile, d) {
   node.dataset.cond = c.key;
   node.querySelector(".lamp").dataset.state = c.lamp;
   node.querySelector(".state-text").textContent = c.text;
+  const badge = node.querySelector(".os-badge");
+  badge.textContent = d.os || "";
+  badge.hidden = !d.os;
   renderMetrics(node.querySelector(".metrics"), d);
   setOverlay(node.querySelector(".overlay"), d, false);
 
@@ -352,11 +355,8 @@ function renderRoom() {
     return li;
   }));
 
-  $("template-note").textContent = {
-    running: "Template ready",
-    stopped: "Template stopped; it starts with the next new desktop",
-    missing: "The first new desktop builds the template (1 to 2 minutes)",
-  }[s.template] || `Template ${s.template}`;
+  renderOSPicker(s);
+  renderTemplateNote();
   $("idle-note").textContent = s.idle_pause_seconds > 0
     ? `Idle desktops pause after ${humanSeconds(s.idle_pause_seconds)}`
     : "Idle desktops are not paused";
@@ -364,6 +364,50 @@ function renderRoom() {
   const path = s.adf_path ? s.adf_path : "adf";
   $("mcp-cmd").textContent = `claude mcp add adf -- ${/\s/.test(path) ? `"${path}"` : path} mcp`;
 }
+
+// The OS picker lists the catalog the server reports. It is filled once, and only shown when
+// there is more than one entry. The server names the default; older servers do not, so the first
+// entry stands in.
+function renderOSPicker(s) {
+  const select = $("create-os");
+  if (select.options.length || !s.catalog || !s.catalog.length) return;
+  for (const o of s.catalog) {
+    const opt = el("option", "", o.name);
+    opt.value = o.name;
+    opt.title = o.summary;
+    select.append(opt);
+  }
+  select.value = s.default || s.catalog[0].name;
+  select.hidden = s.catalog.length < 2;
+}
+
+// The toolbar note describes the template of the OS chosen in the picker, with its summary when
+// the picker is shown. Servers without per-OS templates report only the default one.
+function renderTemplateNote() {
+  const s = state.status;
+  if (!s) return;
+  const select = $("create-os");
+  const os = select.value;
+  const entry = (s.catalog || []).find((o) => o.name === os);
+  const summary = entry ? entry.summary : "";
+  select.title = summary;
+  $("create-os-summary").textContent = summary;
+  const tpl = (s.templates || []).find((t) => t.os === os);
+  const tstate = tpl ? tpl.state : s.template;
+  const text = {
+    running: "template ready",
+    stopped: "template stopped, starts with the next desktop",
+    missing: "template not built yet",
+  }[tstate] || `template ${tstate}`;
+  // With the picker shown, the state says which OS it describes and the summary leads it, unless
+  // the window is too narrow for the toolbar to hold the summary (see style.css).
+  const picker = !select.hidden && os;
+  $("template-summary").textContent = picker && summary ? `${summary} \u00b7 ` : "";
+  const stateText = picker ? `${os} ${text}` : text;
+  $("template-state").textContent = picker ? stateText : stateText.charAt(0).toUpperCase() + stateText.slice(1);
+}
+
+$("create-os").addEventListener("change", renderTemplateNote);
 
 // Focused view
 
@@ -537,11 +581,15 @@ $("create-form").addEventListener("submit", async (ev) => {
   input.value = "";
   state.pending.add(name);
   renderAll();
-  if (state.status && state.status.template !== "running") {
-    toast(`Creating ${name}. The first desktop builds the template, which takes a minute or two.`);
+  const os = $("create-os").value || undefined;
+  const tpl = ((state.status && state.status.templates) || []).find((t) => t.os === os);
+  if (tpl && tpl.state === "missing") {
+    toast(`Creating ${name}. The first ${os} desktop builds its template, which takes a few minutes.`);
+  } else if (tpl && tpl.state !== "running") {
+    toast(`Creating ${name}. The ${os} template starts first, which takes a few seconds.`);
   }
   try {
-    await api("/api/desktops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    await api("/api/desktops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, os }) });
     await refreshDesktops();
   } catch (err) {
     toast(err.message, "error");

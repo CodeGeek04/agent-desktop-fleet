@@ -31,7 +31,7 @@ type tools struct {
 	opts  Options
 
 	mu      sync.Mutex
-	ensured bool // template provisioned during this process's lifetime
+	ensured map[string]bool // templates provisioned during this process's lifetime, by catalog entry
 }
 
 // New returns an MCP server whose tools manage and drive desktops through f.
@@ -43,7 +43,7 @@ func New(f *fleet.Manager, opts Options) *mcp.Server {
 	}, &mcp.ServerOptions{
 		Instructions: instructions(),
 	})
-	t := &tools{fleet: f, opts: opts}
+	t := &tools{fleet: f, opts: opts, ensured: map[string]bool{}}
 	t.addLifecycle(server)
 	t.addActions(server)
 	t.addCommand(server)
@@ -53,8 +53,8 @@ func New(f *fleet.Manager, opts Options) *mcp.Server {
 // instructions tells any MCP client how to use the fleet well: size the work to the
 // computer, run desktops in parallel, let a human take over, and clean up afterwards.
 func instructions() string {
-	return fmt.Sprintf("Sandboxed Linux desktops (%dx%d, Firefox) for computer use. Each desktop is an isolated "+
-		"microVM and create_desktop takes about a second. Then use the action tools with the same desktop name; "+
+	return fmt.Sprintf("Sandboxed Linux desktops (%dx%d) for computer use, in these environments (create_desktop's os): %s. Each desktop is an isolated "+
+		"microVM and create_desktop usually takes about a second. Then use the action tools with the same desktop name; "+
 		"coordinates are pixels from the top-left corner and each action returns a screenshot.\n"+
 		"Before creating several desktops, call fleet_status and stay within the room it reports. "+
 		"Give each independent part of a task its own desktop, and if you can run subagents in parallel, "+
@@ -63,22 +63,31 @@ func instructions() string {
 		"(adf console, at http://127.0.0.1:7300 by default) and wait for them with screenshot wait_seconds.\n"+
 		"When the task is done, delete the desktops you created unless the user wants to keep them. "+
 		"Never delete desktops you did not create unless the user asks.",
-		image.Width, image.Height)
+		image.Width, image.Height, catalogText())
 }
 
 func ptr[T any](v T) *T { return &v }
 
-// ensureTemplate provisions the template once per process; later calls are free.
-func (t *tools) ensureTemplate(ctx context.Context) error {
+// ensureTemplate provisions a catalog entry's template once per process; later calls are free.
+// t.mu guards only the ensured map, so a slow build of one OS never blocks another. The fleet
+// serializes work per template, so two concurrent first calls for the same OS are safe: the
+// second finds the template finished.
+func (t *tools) ensureTemplate(ctx context.Context, osName string) error {
+	if osName == "" {
+		osName = image.Default
+	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.ensured {
+	done := t.ensured[osName]
+	t.mu.Unlock()
+	if done {
 		return nil
 	}
-	if err := t.fleet.EnsureTemplate(ctx); err != nil {
+	if err := t.fleet.EnsureTemplate(ctx, osName); err != nil {
 		return err
 	}
-	t.ensured = true
+	t.mu.Lock()
+	t.ensured[osName] = true
+	t.mu.Unlock()
 	return nil
 }
 
@@ -158,8 +167,9 @@ func withProgress(ctx context.Context, req *mcp.CallToolRequest) (context.Contex
 		_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{ProgressToken: token, Message: msg, Progress: p})
 	}
 	done := make(chan struct{})
+	hb := heartbeat
 	go func() {
-		ticker := time.NewTicker(heartbeat)
+		ticker := time.NewTicker(hb)
 		defer ticker.Stop()
 		for {
 			select {

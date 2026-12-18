@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 func TestLimitsFromEnv(t *testing.T) {
@@ -86,5 +91,42 @@ func TestPauseUnsupported(t *testing.T) {
 	t.Setenv("ADF_PAUSE", "1")
 	if got := pauseUnsupported("linux", version("smolvm 1.37.7", nil)); got != "" {
 		t.Errorf("ADF_PAUSE=1: %q, want pausing forced on", got)
+	}
+}
+
+func TestIdleTickStopsIdleTemplatesWithoutAnActivityLog(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelUsed: "1"}}
+	rt.Machines["adf-work"] = &smolvm.Machine{Name: "adf-work", State: "running",
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop}}
+	idleTick(context.Background(), fleet.NewManager(rt, nil), "", 10*time.Minute, time.Now())
+	if got := rt.Machines["adf-template-ubuntu"].State; got != "stopped" {
+		t.Fatalf("template state = %q, want stopped", got)
+	}
+	if got := rt.Machines["adf-work"].State; got != "running" {
+		t.Fatalf("desktop state = %q, want running", got)
+	}
+}
+
+func TestIdleTickJudgesTemplatesAtTheTimeOfTheCheck(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	rt := fleettest.New()
+	// Stamped just past the one minute of clock skew fleet believes, relative to the now
+	// passed in; a create that happened while the pause pass was running.
+	stamp := now.Add(time.Minute + time.Second).Unix()
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelUsed: strconv.FormatInt(stamp, 10)}}
+	first := true
+	rt.ListFunc = func() error {
+		if first { // the pause pass is slow
+			first = false
+			time.Sleep(1200 * time.Millisecond)
+		}
+		return nil
+	}
+	idleTick(context.Background(), fleet.NewManager(rt, nil), filepath.Join(t.TempDir(), "none.jsonl"), 10*time.Minute, now)
+	if got := rt.Machines["adf-template-ubuntu"].State; got != "running" {
+		t.Fatalf("template state = %q, want running (it was used during the pause pass)", got)
 	}
 }
