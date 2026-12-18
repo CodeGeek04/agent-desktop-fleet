@@ -399,8 +399,12 @@ function renderTemplateNote() {
     stopped: "template stopped, starts with the next desktop",
     missing: "template not built yet",
   }[tstate] || `template ${tstate}`;
-  const note = select.hidden || !summary ? text : `${summary} \u00b7 ${text}`;
-  $("template-note").textContent = note.charAt(0).toUpperCase() + note.slice(1);
+  // With the picker shown, the state says which OS it describes and the summary leads it, unless
+  // the window is too narrow for the toolbar to hold the summary (see style.css).
+  const picker = !select.hidden && os;
+  $("template-summary").textContent = picker && summary ? `${summary} \u00b7 ` : "";
+  const stateText = picker ? `${os} ${text}` : text;
+  $("template-state").textContent = picker ? stateText : stateText.charAt(0).toUpperCase() + stateText.slice(1);
 }
 
 $("create-os").addEventListener("change", renderTemplateNote);
