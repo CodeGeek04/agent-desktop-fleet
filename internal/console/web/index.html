@@ -28,6 +28,9 @@
     <label for="create-name" class="visually-hidden">Name for the new desktop (optional)</label>
     <input id="create-name" placeholder="Name (optional)" autocomplete="off" spellcheck="false"
       pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" title="1 to 40 lowercase letters, digits or dashes">
+    <label for="create-os" class="visually-hidden">Desktop environment</label>
+    <select id="create-os" hidden aria-describedby="create-os-summary"></select>
+    <span id="create-os-summary" class="visually-hidden"></span>
     <button type="submit" class="btn primary" id="create-btn">New desktop</button>
   </form>
 </header>
@@ -46,7 +49,7 @@
         <button type="button" role="radio" data-size="m" aria-checked="true" aria-label="Medium screens">M</button>
         <button type="button" role="radio" data-size="l" aria-checked="false" aria-label="Large screens">L</button>
       </div>
-      <p class="toolbar-note"><span id="template-note"></span><span id="idle-note"></span></p>
+      <p class="toolbar-note"><span id="template-note"><span id="template-summary"></span><span id="template-state"></span></span><span id="idle-note"></span></p>
     </div>
 
     <div id="wall" class="wall" data-size="m"></div>
@@ -133,6 +136,7 @@
     <div class="umd">
       <span class="lamp" data-state="off"></span>
       <a class="name"></a>
+      <span class="os-badge" hidden></span>
       <span class="state-text"></span>
       <span class="metrics"></span>
     </div>

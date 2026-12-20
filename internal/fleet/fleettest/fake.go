@@ -21,6 +21,9 @@ type Fake struct {
 	// ExecFunc decides each Exec result. Nil means success with empty output.
 	// It is called without the lock held, so it must be safe for concurrent use.
 	ExecFunc func(name, stdin string, argv []string) ([]byte, error)
+	// StartFunc, if set, runs inside Start (with the fake locked) before it takes effect; a
+	// non-nil error fails the start.
+	StartFunc func(name string, branchable bool) error
 	// StartDelay makes Start take time, like a real boot, so tests can expose races.
 	StartDelay time.Duration
 	// StatsFunc decides each Stats result. Nil returns zero stats.
@@ -28,6 +31,12 @@ type Fake struct {
 	// StopFunc, when set, can make a stop fail: a non-nil error leaves the machine running.
 	// force tells a ForceStop from a Stop.
 	StopFunc func(name string, force bool) error
+	// BranchFunc, when set, can make a branch fail: a non-nil error creates nothing.
+	BranchFunc func(o smolvm.BranchOpts) error
+	// ListFunc, when set, can make List fail: a non-nil error returns no machines.
+	ListFunc func() error
+	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
+	SetLabelsFunc func(name string, labels map[string]string) error
 	// PublishFunc, when set, can make PublishPort fail: a non-nil error publishes nothing.
 	PublishFunc func(name string, host, guest int) error
 }
@@ -61,6 +70,11 @@ func labelString(labels map[string]string) string {
 func (f *Fake) List(context.Context) ([]smolvm.Machine, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ListFunc != nil {
+		if err := f.ListFunc(); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]smolvm.Machine, 0, len(f.Machines))
 	for _, m := range f.Machines {
 		out = append(out, *m)
@@ -86,6 +100,11 @@ func (f *Fake) Start(_ context.Context, name string, branchable bool) error {
 	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.StartFunc != nil {
+		if err := f.StartFunc(name, branchable); err != nil {
+			return err
+		}
+	}
 	m, ok := f.Machines[name]
 	if !ok {
 		return fmt.Errorf("vm not found: %s", name)
@@ -99,6 +118,11 @@ func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record(fmt.Sprintf("branch %s->%s %s", o.From, o.Name, labelString(o.Labels)))
+	if f.BranchFunc != nil {
+		if err := f.BranchFunc(o); err != nil {
+			return err
+		}
+	}
 	if _, ok := f.Machines[o.Name]; ok {
 		return fmt.Errorf("machine %s already exists", o.Name)
 	}
@@ -249,5 +273,33 @@ func (f *Fake) PublishPort(_ context.Context, name string, host, guest int) erro
 		return fmt.Errorf("machine %s not found", name)
 	}
 	m.PortMappings = append(m.PortMappings, smolvm.PortMapping{Host: host, Guest: guest, Protocol: "tcp"})
+	return nil
+}
+
+// SetLabels implements fleet.Runtime. It records "label NAME k=v,...".
+func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	if f.SetLabelsFunc != nil {
+		if err := f.SetLabelsFunc(name, labels); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(fmt.Sprintf("label %s %s", name, labelString(labels)))
+	m, ok := f.Machines[name]
+	if !ok {
+		return fmt.Errorf("vm not found: %s", name)
+	}
+	merged := make(map[string]string, len(m.Labels)+len(labels))
+	for k, v := range m.Labels {
+		merged[k] = v
+	}
+	for k, v := range labels {
+		merged[k] = v
+	}
+	m.Labels = merged // a new map, so copies List handed out earlier do not change under a reader
 	return nil
 }

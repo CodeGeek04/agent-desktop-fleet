@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 )
 
 // recorded wraps a tool handler so each call is written to the activity log.
@@ -71,6 +72,20 @@ func point(x, y int) string { return fmt.Sprintf("(%d, %d)", x, y) }
 func nameOf(in nameIn) string { return in.Name }
 
 func quietScreenshot(in screenshotIn) bool { return in.Quiet }
+
+func createName(in createIn) string { return in.Name }
+
+// createDetail records the desktop's catalog entry, and browser control when it was asked for.
+func createDetail(in createIn) string {
+	d := in.OS
+	if d == "" {
+		d = image.Default
+	}
+	if in.BrowserControl {
+		d += ", browser control"
+	}
+	return d
+}
 
 func screenshotDetail(in screenshotIn) string {
 	if in.WaitSeconds > 0 {

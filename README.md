@@ -11,9 +11,10 @@ Run many lightweight, sandboxed Linux desktops on your own computer, give any ag
 use them over MCP, and watch every one of them live. adf is infrastructure only: desktop
 lifecycle, computer-use tools and a console. Bring your own agent.
 
-Each desktop is a [smolvm](https://github.com/smol-machines/smolvm) microVM running Xvfb, openbox
-and Firefox at 1280x800. Desktops are copies of a running template, so they start in about a
-second and share its memory until they change it.
+Each desktop is a [smolvm](https://github.com/smol-machines/smolvm) microVM with a 1280x800
+screen and a browser: Debian with openbox and Firefox (the default), or Ubuntu with Xfce and
+Google Chrome. Desktops are copies of a running template, so they start in about a second and
+share its memory until they change it.
 
 Status: early development. Tested on macOS (Apple silicon) and Linux (KVM).
 
@@ -47,11 +48,39 @@ flag with `xattr -d com.apple.quarantine adf`.
 adf doctor          # checks smolvm and hardware virtualization
 adf init            # gets the desktop template ready (downloads a prebuilt image once)
 adf create a b      # two running desktops
+adf create shop --os ubuntu   # Ubuntu with Google Chrome; adf os lists the choices
 adf key a ctrl+l && adf type a "example.com" && adf key a Return
 adf screenshot a    # writes a.png
 adf console         # watch them live in your browser
 adf rm a b
 ```
+
+## Choose the OS
+
+| `--os` | Desktop | Browser |
+|---|---|---|
+| `debian` (default) | Debian 13, openbox | Firefox ESR |
+| `ubuntu` | Ubuntu 26.04, Xfce | Google Chrome |
+
+`adf os` lists them with the state of each template. Pass `--os` to `adf create` and `adf init`,
+`os` to the MCP tool `create_desktop`, or pick it in the console.
+
+- Each OS has its own template. The first desktop of an OS builds it, which takes a few minutes
+  (about 5 minutes for Ubuntu on an Apple silicon Mac). adf installs Google Chrome on your
+  computer while it builds the Ubuntu template, because Chrome may not be redistributed in a
+  published image.
+- The Debian template stays running. Other templates stop after `ADF_IDLE_PAUSE` without a new
+  desktop; their desktops keep running, and the next new desktop starts the template again in a
+  few seconds (about 6 to 7 s measured for Ubuntu).
+- Measured 60 s after create, a Debian desktop used about 80 MB of host memory and an Ubuntu
+  desktop about 310 MB, so plan for an Ubuntu desktop to need a few hundred MB more than the
+  Debian numbers under "Room and limits".
+- Chrome runs as the user `adf` and saves downloads to `/home/adf/Downloads`; Firefox on Debian
+  saves them to `/root/Downloads`.
+- Save and restore keep a desktop's OS.
+- Browser control over WebDriver BiDi (see below) works only on Debian, with Firefox.
+- After upgrading adf, restart running `adf mcp`, `adf console` and `adf cua-server` processes:
+  older ones wait for a Firefox window when they wake a stopped Ubuntu desktop.
 
 ## Use with your coding agent
 
@@ -104,10 +133,11 @@ ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0
 ### Browser control (WebDriver BiDi)
 
 `create_desktop` with `browser_control: true` restarts that desktop's Firefox with WebDriver BiDi
-on and publishes it on this computer's loopback. The reply and `list_desktops` give the URL, such
-as `ws://127.0.0.1:49152/session`. Send the header `Host: 127.0.0.1:9222` when you connect:
-Firefox refuses any other Host. Only the MCP `create_desktop` offers it; `adf create`, the
-console and the Cua API do not.
+on and publishes it on this computer's loopback. It works only with `os` `debian` (the default):
+Ubuntu desktops do not offer it yet. The reply and `list_desktops` give the URL, such as
+`ws://127.0.0.1:49152/session`. Send the header `Host: 127.0.0.1:9222` when you connect: Firefox
+refuses any other Host. Only the MCP `create_desktop` offers it; `adf create`, the console and the
+Cua API do not.
 
 The URL has no password: any program or user on this computer can connect and control that
 browser, including sites signed in there. Use it only on a computer you trust. Firefox shows a
@@ -208,7 +238,9 @@ the `/v1/vms` calls to create, list, start, stop, suspend, restart and delete. N
 Windows and macOS sandboxes, the current Cua SDK (`cua-sandbox` 0.9.0 and later, which cannot
 reach this API), the WebSocket API (used by cua-computer before 0.4 and the TypeScript SDK),
 clipboard, window management, `launch` and `open`, terminals (PTY) and `/playwright_exec`. Sizes
-and regions in create requests are ignored: every desktop is 1280x800 with Firefox.
+and regions in create requests are ignored: every desktop is 1280x800. `os` may be `linux`
+(Debian) or an adf OS such as `ubuntu`. Run `adf init --os ubuntu` before the first Ubuntu
+create: building a template takes longer than Cua clients wait for a new VM.
 
 ## Demo
 
@@ -259,9 +291,10 @@ smolvm cannot reach desktops an older one started. adf restarts its template by 
 | `ADF_RESERVE_MB` | 2048 | memory always kept free for the computer itself |
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
 | `ADF_MAX_DESKTOPS` | none | hard cap on running desktops |
-| `ADF_IDLE_PAUSE` | 10m | pause desktops idle this long; `0` turns it off |
+| `ADF_IDLE_PAUSE` | 10m | pause desktops idle this long, and stop templates other than Debian unused this long; `0` turns both off |
 | `ADF_PAUSE` | unset | set to `1` to pause on Linux even with a smolvm older than 1.38 |
-| `ADF_IMAGE` | prebuilt | `build` builds the template from Debian; a URL or file uses that image |
+| `ADF_IMAGE` | prebuilt | `build` builds the Debian template from `debian:trixie-slim`; a URL or file uses that image |
+| `ADF_IMAGE_UBUNTU` | prebuilt | the same for the Ubuntu template (`build` uses `ubuntu:26.04`) |
 
 ## Build from source
 
@@ -274,7 +307,8 @@ go test -tags integration -timeout 20m ./tests/integration/ -v    # needs smolvm
 ```
 
 Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
-`image-vN` tag (matching `image.Version`) to publish the prebuilt desktop image.
+`image-vN` tag (matching `image.Debian.Version`) to publish the prebuilt Debian desktop image, or
+`image-NAME-vN` (such as `image-ubuntu-v1`, matching `image.Ubuntu.Version`) for another OS.
 
 ## Repository layout
 

@@ -33,7 +33,7 @@ func newTestRuntime() *fleettest.Fake {
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
 		switch {
 		case argv[0] == "cat":
-			return []byte(image.Version), nil
+			return []byte(image.Debian.Version), nil
 		case len(argv) > 2 && argv[2] == "sh":
 			return testPNG, nil
 		}
@@ -105,7 +105,7 @@ func images(res *mcp.CallToolResult) [][]byte {
 
 func TestInstructionsGuideAgents(t *testing.T) {
 	got := connect(t, newTestRuntime()).InitializeResult().Instructions
-	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create"} {
+	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create", "ubuntu"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions do not mention %q:\n%s", want, got)
 		}
@@ -428,7 +428,8 @@ func TestPauseAndStartDesktop(t *testing.T) {
 
 func TestFleetStatus(t *testing.T) {
 	res := call(t, connect(t, desktopRuntime()), "fleet_status", map[string]any{})
-	if res.IsError || !strings.Contains(text(res), `"running":1`) || !strings.Contains(text(res), `"more_that_fit"`) {
+	if res.IsError || !strings.Contains(text(res), `"running":1`) || !strings.Contains(text(res), `"more_that_fit"`) ||
+		!strings.Contains(text(res), `"templates":[{"os":"debian","state":"running"},{"os":"ubuntu","state":"missing"}]`) {
 		t.Fatalf("result = %s", text(res))
 	}
 }
@@ -441,7 +442,7 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 		switch {
 		case argv[0] == "cat":
 			return nil, errors.New("not provisioned")
-		case len(argv) > 1 && argv[1] == "/tmp/adf-setup.sh":
+		case strings.Contains(strings.Join(argv, " "), "adf-setup.sh"):
 			time.Sleep(30 * time.Millisecond) // a slow package install
 		case len(argv) > 2 && argv[2] == "sh":
 			return testPNG, nil
@@ -481,15 +482,163 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for {
 		mu.Lock()
-		joined := strings.Join(msgs, " | ")
+		joined, n := strings.Join(msgs, " | "), len(msgs)
 		mu.Unlock()
-		if strings.Contains(joined, "installing desktop packages") && len(msgs) >= 3 {
+		if strings.Contains(joined, "installing desktop packages") && n >= 3 {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("progress messages = %q", joined)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// addUbuntuTemplate adds a warm, provisioned Ubuntu template to rt.
+func addUbuntuTemplate(rt *fleettest.Fake) {
+	name := fleet.TemplateFor("ubuntu")
+	rt.Machines[name] = &smolvm.Machine{Name: name, State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelOS: "ubuntu"}}
+	next := rt.ExecFunc
+	rt.ExecFunc = func(machine, stdin string, argv []string) ([]byte, error) {
+		if machine == name && argv[0] == "cat" {
+			return []byte(image.Ubuntu.Version), nil
+		}
+		return next(machine, stdin, argv)
+	}
+}
+
+func TestCreateUbuntuDesktop(t *testing.T) {
+	rt := newTestRuntime()
+	addUbuntuTemplate(rt)
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	res := call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu"})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if !strings.Contains(text(res), `created desktop "u" (ubuntu)`) {
+		t.Fatalf("text = %q", text(res))
+	}
+	if m := rt.Machines["adf-u"]; m == nil || m.Labels[fleet.LabelOS] != "ubuntu" || m.ParentMachine != fleet.TemplateFor("ubuntu") {
+		t.Fatalf("machine = %+v", m)
+	}
+	res = call(t, cs, "list_desktops", map[string]any{})
+	if !strings.Contains(text(res), `{"name":"u","os":"ubuntu","state":"running"}`) {
+		t.Fatalf("list = %s", text(res))
+	}
+	ev := rec.all()
+	if len(ev) == 0 || ev[0].Action != "create_desktop" || ev[0].Detail != "ubuntu" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopRejectsUnknownOS(t *testing.T) {
+	rt := newTestRuntime()
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "w", "os": "windows"})
+	if !res.IsError {
+		t.Fatalf("want a tool error, got %s", text(res))
+	}
+	for _, want := range []string{"debian", "ubuntu"} {
+		if !strings.Contains(text(res), want) {
+			t.Errorf("error does not list %q: %s", want, text(res))
+		}
+	}
+	if _, ok := rt.Machines["adf-w"]; ok {
+		t.Fatal("no desktop may be created for an unknown OS")
+	}
+}
+
+func TestCreateDesktopChecksNameBeforeBuildingTemplate(t *testing.T) {
+	rt := newTestRuntime() // no Ubuntu template
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "Bad Name", "os": "ubuntu"})
+	if !res.IsError {
+		t.Fatalf("want a tool error, got %s", text(res))
+	}
+	if _, ok := rt.Machines[fleet.TemplateFor("ubuntu")]; ok {
+		t.Fatal("a bad name must fail before any template is built")
+	}
+}
+
+func TestCreateDesktopSchemaListsTheCatalog(t *testing.T) {
+	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		b, _ := json.Marshal(tool.InputSchema)
+		if !strings.Contains(string(b), `"default":"debian"`) {
+			t.Errorf("schema has no default: %s", b)
+		}
+		if !strings.Contains(string(b), `"enum":["debian","ubuntu"]`) {
+			t.Errorf("schema = %s", b)
+		}
+		if !strings.Contains(tool.Description, "ubuntu (Ubuntu 26.04 with Xfce and Google Chrome)") {
+			t.Errorf("description = %q", tool.Description)
+		}
+		return
+	}
+	t.Fatal("create_desktop is missing")
+}
+
+func TestCreateDesktopDoesNotWaitForAnotherOSTemplateBuild(t *testing.T) {
+	rt := newTestRuntime() // warm Debian template, no Ubuntu template
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var once sync.Once
+	ubuntu := fleet.TemplateFor("ubuntu")
+	next := rt.ExecFunc
+	rt.ExecFunc = func(machine, stdin string, argv []string) ([]byte, error) {
+		if machine == ubuntu {
+			if argv[0] == "cat" {
+				return nil, errors.New("not provisioned")
+			}
+			once.Do(func() { close(started) })
+			<-release // the Ubuntu build is slow
+		}
+		return next(machine, stdin, argv)
+	}
+	cs := connect(t, rt)
+	type outcome struct {
+		res *mcp.CallToolResult
+		err error
+	}
+	create := func(args map[string]any) chan outcome {
+		c := make(chan outcome, 1)
+		go func() {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "create_desktop", Arguments: args})
+			c <- outcome{res, err}
+		}()
+		return c
+	}
+	done := create(map[string]any{"name": "u", "os": "ubuntu"})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("the Ubuntu build never started")
+	}
+	deb := create(map[string]any{"name": "d"})
+	select {
+	case o := <-deb:
+		if o.err != nil || o.res.IsError {
+			t.Errorf("debian create: %v %v", o.err, o.res)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("a Debian create waited for the Ubuntu template build")
+	}
+	close(release)
+	select {
+	case o := <-done:
+		if o.err != nil || o.res.IsError {
+			t.Errorf("ubuntu create: %v %v", o.err, o.res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Ubuntu create never finished")
 	}
 }
 
@@ -558,7 +707,7 @@ func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
 		!strings.Contains(text(res), `): browser control in "a": `) {
 		t.Fatalf("res = %v %q", res.IsError, text(res))
 	}
-	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "sh -c "+image.NormalBrowserScript) {
+	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "sh -c "+image.Debian.NormalBrowser) {
 		t.Fatal("the normal browser was not restored")
 	}
 	list := call(t, cs, "list_desktops", map[string]any{})
@@ -566,7 +715,7 @@ func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
 		t.Fatalf("list = %s", b)
 	}
 	ev := rec.all()
-	if len(ev) != 1 || ev[0].OK || ev[0].Detail != "browser control" || !strings.Contains(ev[0].Error, "browser control failed") {
+	if len(ev) != 1 || ev[0].OK || ev[0].Detail != "debian, browser control" || !strings.Contains(ev[0].Error, "browser control failed") {
 		t.Fatalf("events = %+v", ev)
 	}
 }
@@ -576,7 +725,7 @@ func TestCreateDesktopBrowserNotRestoredSaysDelete(t *testing.T) {
 	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
 	base := rt.ExecFunc
 	rt.ExecFunc = func(m, u string, argv []string) ([]byte, error) {
-		if len(argv) == 3 && argv[2] == image.NormalBrowserScript {
+		if len(argv) == 3 && argv[2] == image.Debian.NormalBrowser {
 			return nil, errors.New("exec failed")
 		}
 		return base(m, u, argv)
@@ -604,8 +753,9 @@ func TestCreateDesktopActivityDetail(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"name": "a", "browser_control": true}, "browser control"},
-		{map[string]any{"name": "b"}, ""},
+		{map[string]any{"name": "a", "browser_control": true}, "debian, browser control"},
+		{map[string]any{"name": "b", "os": "debian", "browser_control": true}, "debian, browser control"},
+		{map[string]any{"name": "c"}, "debian"},
 	} {
 		rec := &memRecorder{}
 		cs := connectWith(t, newTestRuntime(), Options{Version: "test", Activity: rec})
@@ -614,6 +764,19 @@ func TestCreateDesktopActivityDetail(t *testing.T) {
 		}
 		if ev := rec.all(); len(ev) != 1 || ev[0].Detail != tc.want {
 			t.Fatalf("events = %+v, want detail %q", ev, tc.want)
+		}
+	}
+}
+
+func TestCreateDetailNamesTheOSAndBrowserControl(t *testing.T) {
+	for in, want := range map[createIn]string{
+		{Name: "a"}:                                     "debian",
+		{Name: "a", OS: "ubuntu"}:                       "ubuntu",
+		{Name: "a", BrowserControl: true}:               "debian, browser control",
+		{Name: "a", OS: "ubuntu", BrowserControl: true}: "ubuntu, browser control",
+	} {
+		if got := createDetail(in); got != want {
+			t.Errorf("createDetail(%+v) = %q, want %q", in, got, want)
 		}
 	}
 }

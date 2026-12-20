@@ -100,7 +100,7 @@ directory (on the same filesystem as DIR) instead of a file.`,
 			name := as
 			if name == "" {
 				name = nameFromCheckpoint(path)
-				if err := fleet.ValidateName(name); err != nil {
+				if err := fleet.ValidateNewName(name); err != nil {
 					return fmt.Errorf("%w; pass --name to choose the desktop's name", err)
 				}
 			}
@@ -108,13 +108,14 @@ directory (on the same filesystem as DIR) instead of a file.`,
 				return err
 			}
 			begin := time.Now()
-			if err := a.record(name, "restore_desktop", path, func() error {
-				_, err := a.fleet.Restore(cmd.Context(), path, name)
+			var d fleet.Desktop
+			if err := a.record(name, "restore_desktop", path, func() (err error) {
+				d, err = a.fleet.Restore(cmd.Context(), path, name)
 				return err
 			}); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "restored %s from %s in %s\n", name, path, time.Since(begin).Round(10*time.Millisecond))
+			fmt.Fprintf(cmd.OutOrStdout(), "restored %s (%s) from %s in %s\n", name, d.OS, path, time.Since(begin).Round(10*time.Millisecond))
 			return nil
 		},
 	}

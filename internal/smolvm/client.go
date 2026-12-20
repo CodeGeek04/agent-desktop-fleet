@@ -182,6 +182,17 @@ func (c *Client) Restore(ctx context.Context, o RestoreOpts) error {
 	return err
 }
 
+// SetLabels sets labels on a machine, replacing any values the keys had. Labels are host-side
+// metadata, so this works while the machine runs.
+func (c *Client) SetLabels(ctx context.Context, name string, labels map[string]string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+	args := append([]string{"--name", name}, labelArgs(labels)...)
+	_, err := c.machine(ctx, nil, "update", args...)
+	return err
+}
+
 // Delete removes a machine. cascade also removes children branched from it.
 func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 	args := []string{"--name", name, "--force"}
