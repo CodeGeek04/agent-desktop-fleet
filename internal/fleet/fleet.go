@@ -785,7 +785,12 @@ func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, e
 	if err != nil {
 		return 0, err
 	}
-	o := osOf(*mc)
+	// An unknown label is an OS this adf has no script for, not Debian: look it up as written.
+	o, ok := image.Lookup(mc.Labels[LabelOS])
+	if !ok {
+		return 0, fmt.Errorf("%w for desktop %q: this adf does not know the OS %q, only %s (Firefox) offers it",
+			ErrNoBrowserControl, name, mc.Labels[LabelOS], image.Debian.Name)
+	}
 	if o.BrowserControl == "" {
 		return 0, fmt.Errorf("%w for desktop %q: %s desktops do not offer it yet, only %s (Firefox)",
 			ErrNoBrowserControl, name, o.Name, image.Debian.Name)

@@ -2063,3 +2063,29 @@ func TestEnableBrowserControlRefusesAnOSWithoutIt(t *testing.T) {
 		}
 	}
 }
+
+func TestEnableBrowserControlRefusesAnUnknownOSLabel(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-x"] = &smolvm.Machine{Name: "adf-x", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: "plan9"}}
+	m := testManager(rt)
+	m.FreePort = func() (int, error) { return 49152, nil }
+	port, err := m.EnableBrowserControl(ctx, "x")
+	if port != 0 || err == nil || !errors.Is(err, ErrNoBrowserControl) || !strings.Contains(err.Error(), "plan9") {
+		t.Fatalf("port = %d, err = %v, want ErrNoBrowserControl naming plan9", port, err)
+	}
+	if calls := rt.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+}
+
+func TestEnableBrowserControlTreatsAMissingOSLabelAsDebian(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-x"] = &smolvm.Machine{Name: "adf-x", State: "running",
+		Labels: map[string]string{LabelRole: RoleDesktop}}
+	m := testManager(rt)
+	m.FreePort = func() (int, error) { return 49152, nil }
+	if _, err := m.EnableBrowserControl(ctx, "x"); errors.Is(err, ErrNoBrowserControl) {
+		t.Fatalf("an unlabeled desktop is Debian, got %v", err)
+	}
+}

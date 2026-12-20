@@ -591,3 +591,20 @@ func TestStatusReportsIdlePauseAndPath(t *testing.T) {
 		t.Fatalf("status = %+v", out)
 	}
 }
+
+func TestPauseOfABrowserControlDesktopIs409(t *testing.T) {
+	rt := newRuntime()
+	rt.Machines["adf-a"].PortMappings = []smolvm.PortMapping{{Host: 49152, Guest: image.BrowserPort, Protocol: "tcp"}}
+	_, ts := newServer(t, rt, Options{})
+	res := do(t, ts, "POST", "/api/desktops/a/pause", "", true)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", res.StatusCode)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	decode(t, res, &body)
+	if !strings.Contains(body.Error, "browser control") {
+		t.Fatalf("error = %q", body.Error)
+	}
+}

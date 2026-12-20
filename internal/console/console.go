@@ -203,7 +203,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, fleet.ErrNotFound), smolvm.IsNotFound(err):
 		status = http.StatusNotFound
-	case errors.Is(err, fleet.ErrExists):
+	case errors.Is(err, fleet.ErrExists), errors.Is(err, fleet.ErrBrowserControlNoPause):
 		status = http.StatusConflict
 	}
 	writeMessage(w, status, err.Error())

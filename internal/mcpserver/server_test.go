@@ -659,12 +659,16 @@ func TestCreateDesktopWithBrowserControl(t *testing.T) {
 	var out struct {
 		Desktops []struct {
 			Name    string `json:"name"`
+			OS      string `json:"os"`
 			BidiURL string `json:"bidi_url"`
 		} `json:"desktops"`
 	}
 	b, _ := json.Marshal(list.StructuredContent)
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
+	}
+	if len(out.Desktops) == 1 && out.Desktops[0].OS != "debian" {
+		t.Fatalf("os = %q, want debian", out.Desktops[0].OS)
 	}
 	if len(out.Desktops) != 1 || !strings.HasPrefix(out.Desktops[0].BidiURL, "ws://127.0.0.1:") || !strings.HasSuffix(out.Desktops[0].BidiURL, "/session") {
 		t.Fatalf("list = %+v", out)

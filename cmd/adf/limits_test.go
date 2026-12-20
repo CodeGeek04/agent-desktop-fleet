@@ -11,6 +11,7 @@ import (
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -106,6 +107,28 @@ func TestIdleTickStopsIdleTemplatesWithoutAnActivityLog(t *testing.T) {
 	}
 	if got := rt.Machines["adf-work"].State; got != "running" {
 		t.Fatalf("desktop state = %q, want running", got)
+	}
+}
+
+func TestIdleTickStopsTheTemplateButNeverPausesABrowserControlDesktop(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-template-ubuntu"] = &smolvm.Machine{Name: "adf-template-ubuntu", State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelUsed: "1"}}
+	rt.Machines["adf-bc"] = &smolvm.Machine{Name: "adf-bc", State: "running", CreatedAt: time.Now().Add(-time.Hour).Unix(),
+		Labels:       map[string]string{fleet.LabelRole: fleet.RoleDesktop, fleet.LabelOS: "debian"},
+		PortMappings: []smolvm.PortMapping{{Host: 49152, Guest: image.BrowserPort, Protocol: "tcp"}}}
+	logPath := filepath.Join(t.TempDir(), "none.jsonl")
+	idleTick(context.Background(), fleet.NewManager(rt, nil), logPath, 10*time.Minute, time.Now())
+	if got := rt.Machines["adf-template-ubuntu"].State; got != "stopped" {
+		t.Fatalf("template state = %q, want stopped", got)
+	}
+	if got := rt.Machines["adf-bc"].State; got != "running" {
+		t.Fatalf("desktop state = %q, want running", got)
+	}
+	for _, c := range rt.Calls() {
+		if strings.Contains(c, "pause") {
+			t.Fatalf("a browser control desktop was paused: %q", rt.Calls())
+		}
 	}
 }
 
