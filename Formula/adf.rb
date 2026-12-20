@@ -2,24 +2,24 @@
 class Adf < Formula
   desc "Fleet of lightweight sandboxed Linux desktops for AI agents"
   homepage "https://github.com/CodeGeek04/agent-desktop-fleet"
-  version "0.1.3"
+  version "0.2.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.1.3/adf_0.1.3_darwin_arm64.tar.gz"
-      sha256 "10646650ae07d5899d2d23485a8791bef5106d518a08e434eba13fb9b9610942"
+      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_darwin_arm64.tar.gz"
+      sha256 "c525da80d45f271e6c56ffbff42f9fb6037cc2e9a47ac0cdc3741e447a12ecc8"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.1.3/adf_0.1.3_linux_amd64.tar.gz"
-      sha256 "dcf59587ec46f78034de966411915c17baaa42cba0560703f0631350dba474d6"
+      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_linux_amd64.tar.gz"
+      sha256 "a71e0b4266e673e5e0fb36137ea4c7c70a67898d3a04eff57ecfc6ee88391ee6"
     end
     on_arm do
-      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.1.3/adf_0.1.3_linux_arm64.tar.gz"
-      sha256 "3a429c09041abf49509aa17723c5ec488861dc942c485fc94a6249643b160e78"
+      url "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_linux_arm64.tar.gz"
+      sha256 "ead0abfea33e77674c05abfa2c9bc0b0d3ec83f17815b14c258f4b88087fff01"
     end
   end
 
