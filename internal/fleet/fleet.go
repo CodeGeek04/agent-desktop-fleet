@@ -770,7 +770,8 @@ func (m *Manager) lockBrowser(ctx context.Context, machine string) (func(), erro
 // returns that port. Connect to ws://127.0.0.1:PORT/session with the header
 // "Host: 127.0.0.1:9222": Firefox refuses any other Host. Calling it again restarts the browser
 // and keeps the port. If it fails, the desktop is left with a normal browser (no remote control).
-// Calls for different desktops run in parallel.
+// A desktop whose OS has no BrowserControl script fails with ErrNoBrowserControl before anything
+// runs in it. Calls for different desktops run in parallel.
 func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, error) {
 	if err := ValidateName(name); err != nil {
 		return 0, err
@@ -784,10 +785,14 @@ func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, e
 	if err != nil {
 		return 0, err
 	}
+	o := osOf(*mc)
+	if o.BrowserControl == "" {
+		return 0, fmt.Errorf("%w for desktop %q: %s desktops do not offer it yet, only %s (Firefox)",
+			ErrNoBrowserControl, name, o.Name, image.Debian.Name)
+	}
 	if mc.State != "running" {
 		return 0, fmt.Errorf("desktop %q is %s, not running", name, mc.State)
 	}
-	o := osOf(*mc)
 	m.logf(ctx, "restarting the browser in %q with browser control", name)
 	port, err := m.enableBrowserControl(ctx, mc, o)
 	if err != nil {
@@ -803,6 +808,10 @@ func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, e
 	}
 	return port, nil
 }
+
+// ErrNoBrowserControl marks a desktop whose OS has no browser control scripts
+// (image.OS.BrowserControl), such as Ubuntu with Chrome. EnableBrowserControl then runs nothing.
+var ErrNoBrowserControl = errors.New("no browser control")
 
 // ErrBrowserControlNoPause marks a refusal to pause or save a desktop with browser control:
 // its port is published on a template that runs on TSI networking, and smolvm cannot restore

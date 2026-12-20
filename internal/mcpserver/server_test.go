@@ -921,3 +921,49 @@ func TestCreateDesktopBrowserControlIsOptionalInTheSchema(t *testing.T) {
 	}
 	t.Fatal("create_desktop tool not listed")
 }
+
+func TestCreateDesktopRefusesBrowserControlOnUbuntuBeforeTemplateWork(t *testing.T) {
+	rt := newTestRuntime() // no Ubuntu template: any template work would show in the calls
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	res := call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu", "browser_control": true})
+	want := `browser_control works only with os "debian" (Firefox); ubuntu desktops do not offer it yet`
+	if !res.IsError || text(res) != want {
+		t.Fatalf("res = %v %q, want the error %q", res.IsError, text(res), want)
+	}
+	if calls := rt.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+	if _, ok := rt.Machines["adf-u"]; ok {
+		t.Fatal("a refused create must not make the desktop")
+	}
+	if ev := rec.all(); len(ev) != 1 || ev[0].OK || ev[0].Detail != "ubuntu, browser control" || ev[0].Error != want {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopBrowserControlSaysDebianOnly(t *testing.T) {
+	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if d := s.Properties["browser_control"].Description; !strings.HasPrefix(d, `Debian only (os "debian", with Firefox)`) {
+			t.Fatalf("browser_control description = %q", d)
+		}
+		return
+	}
+	t.Fatal("create_desktop tool not listed")
+}

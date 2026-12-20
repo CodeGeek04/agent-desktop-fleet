@@ -2045,3 +2045,21 @@ func TestPauseIdleMentionsABrowserControlDesktopOnlyOnceItIsIdle(t *testing.T) {
 		t.Fatal("a browser control desktop was paused")
 	}
 }
+
+func TestEnableBrowserControlRefusesAnOSWithoutIt(t *testing.T) {
+	for _, state := range []string{"running", "stopped"} {
+		rt := fleettest.New()
+		rt.Machines["adf-u"] = &smolvm.Machine{Name: "adf-u", State: state,
+			Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: "ubuntu"}}
+		m := testManager(rt)
+		m.FreePort = func() (int, error) { return 49152, nil }
+		port, err := m.EnableBrowserControl(ctx, "u")
+		want := `no browser control for desktop "u": ubuntu desktops do not offer it yet, only debian (Firefox)`
+		if port != 0 || err == nil || err.Error() != want || !errors.Is(err, ErrNoBrowserControl) {
+			t.Fatalf("%s: port = %d, err = %v, want %q", state, port, err, want)
+		}
+		if calls := rt.Calls(); len(calls) != 0 {
+			t.Fatalf("%s: calls = %q, want none", state, calls)
+		}
+	}
+}

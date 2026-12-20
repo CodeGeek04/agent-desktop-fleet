@@ -27,7 +27,7 @@ type desktopInfo struct {
 type createIn struct {
 	Name           string `json:"name" jsonschema:"desktop name: 1 to 40 lowercase letters, digits or dashes"`
 	OS             string `json:"os,omitempty" jsonschema:"which desktop to create (see the tool description); omit for debian"`
-	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It adds about 4 seconds to the create. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
+	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Debian only (os \"debian\", with Firefox): ubuntu desktops do not offer it yet. Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It adds about 4 seconds to the create. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
 }
 
 // createSchema is create_desktop's input schema: the inferred one, with os limited to the catalog.
@@ -140,6 +140,10 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	o, err := fleet.LookupOS(in.OS)
 	if err != nil {
 		return nil, nil, err
+	}
+	// Refuse browser control before any template work as well: an Ubuntu template build takes minutes.
+	if in.BrowserControl && o.BrowserControl == "" {
+		return nil, nil, fmt.Errorf("browser_control works only with os %q (Firefox); %s desktops do not offer it yet", image.Debian.Name, o.Name)
 	}
 	if err := fleet.ValidateNewName(in.Name); err != nil {
 		return nil, nil, err
