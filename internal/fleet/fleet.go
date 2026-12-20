@@ -761,12 +761,6 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 			continue
 		}
 		name := strings.TrimPrefix(mc.Name, DesktopPrefix)
-		if browserPort(mc) != 0 {
-			if _, seen := m.noPauseLogged.LoadOrStore(mc.Name, true); !seen {
-				m.logf(ctx, "not pausing idle desktop %q: it has browser control and smolvm cannot resume it", name)
-			}
-			continue
-		}
 		var last time.Time
 		if mc.CreatedAt > 0 {
 			last = time.Unix(mc.CreatedAt, 0)
@@ -775,6 +769,12 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 			last = t
 		}
 		if last.IsZero() || now.Sub(last) < idle {
+			continue
+		}
+		if browserPort(mc) != 0 {
+			if _, seen := m.noPauseLogged.LoadOrStore(mc.Name, true); !seen {
+				m.logf(ctx, "not pausing idle desktop %q: it has browser control and smolvm cannot resume it", name)
+			}
 			continue
 		}
 		m.logf(ctx, "pausing idle desktop %q (no activity for %s)", name, now.Sub(last).Round(time.Minute))

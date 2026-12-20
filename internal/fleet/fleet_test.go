@@ -1219,3 +1219,30 @@ func TestPauseAndSaveStillWorkForANormalDesktop(t *testing.T) {
 		t.Fatalf("calls:\n%s", calls)
 	}
 }
+
+func TestPauseIdleMentionsABrowserControlDesktopOnlyOnceItIsIdle(t *testing.T) {
+	now := time.Now()
+	rt := fleettest.New()
+	browserDesktop(rt, "bc", "running")
+	rt.Machines["adf-bc"].CreatedAt = now.Add(-time.Minute).Unix()
+	m := testManager(rt)
+	var log strings.Builder
+	m.Log = &log
+	if _, err := m.PauseIdle(ctx, nil, 10*time.Minute, now); err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() != 0 {
+		t.Fatalf("a fresh desktop logged:\n%s", log.String())
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := m.PauseIdle(ctx, nil, 10*time.Minute, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(log.String(), `"bc"`); n != 1 {
+		t.Fatalf("idle desktop logged %d times, want once:\n%s", n, log.String())
+	}
+	if strings.Contains(strings.Join(rt.Calls(), "\n"), "pause") {
+		t.Fatal("a browser control desktop was paused")
+	}
+}
