@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestCatalog(t *testing.T) {
 		seen[o.Name] = true
 		if o.Summary == "" || o.Base == "" || o.Version == "" || o.Setup == "" || o.Start == "" ||
 			o.ResetBrowser == "" || o.WindowClass == "" {
-			t.Errorf("%s: every field but Finish must be set", o.Name)
+			t.Errorf("%s: every field but Finish, BrowserControl and NormalBrowser must be set", o.Name)
 		}
 		if !strings.Contains(commands(o.Start), "Xvfb "+Display+" ") || !strings.Contains(commands(o.Start), geometry) {
 			t.Errorf("%s: the start script must run Xvfb on %s with the default geometry %dx%d", o.Name, Display, Width, Height)
@@ -171,6 +172,45 @@ func TestUbuntuScriptsRepairInterruptedInstalls(t *testing.T) {
 		repair, apt := strings.Index(cmds, "dpkg --configure -a"), strings.Index(cmds, "apt-get")
 		if repair < 0 || repair > apt {
 			t.Errorf("%s: dpkg --configure -a must run before the first apt-get", name)
+		}
+	}
+}
+
+func TestBrowserControlScripts(t *testing.T) {
+	for _, o := range Catalog {
+		if o.BrowserControl == "" {
+			if o.NormalBrowser != "" {
+				t.Errorf("%s: NormalBrowser is set without BrowserControl", o.Name)
+			}
+			continue
+		}
+		if o.NormalBrowser == "" {
+			t.Errorf("%s: BrowserControl needs NormalBrowser to undo it", o.Name)
+		}
+		if !strings.Contains(o.BrowserControl, "--remote-debugging-port "+strconv.Itoa(BrowserPort)) {
+			t.Errorf("%s: control script does not use port %d", o.Name, BrowserPort)
+		}
+		for name, s := range map[string]string{"control": o.BrowserControl, "normal": o.NormalBrowser} {
+			if strings.ContainsAny(s, "'`") {
+				t.Errorf("%s: %s script has a single quote or backtick", o.Name, name)
+			}
+		}
+	}
+	if Debian.BrowserControl == "" {
+		t.Error("Debian must offer browser control")
+	}
+}
+
+func TestDebianBrowserControl(t *testing.T) {
+	if !strings.Contains(Debian.BrowserControl, `[ "$i" -lt 8 ] || pgrep -x firefox-esr >/dev/null || break`) {
+		t.Error("control script must give a new Firefox a grace period before treating it as gone")
+	}
+	if !strings.Contains(Debian.BrowserControl, `echo "Firefox did not report WebDriver BiDi listening" >&2`) {
+		t.Error("control script must never fail with an empty error")
+	}
+	for name, s := range map[string]string{"control": Debian.BrowserControl, "normal": Debian.NormalBrowser} {
+		if !strings.Contains(s, "pkill -KILL -x firefox-esr") {
+			t.Errorf("%s script does not force-kill a stuck Firefox", name)
 		}
 	}
 }

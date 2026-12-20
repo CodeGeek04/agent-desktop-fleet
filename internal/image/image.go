@@ -31,6 +31,14 @@ type OS struct {
 	Start        string // installed in the guest as /usr/local/bin/desktop-start
 	ResetBrowser string // stops the browser and deletes its profile, so the next start opens a fresh one
 	WindowClass  string // X window class of the browser; the desktop is ready once it shows a window
+	// BrowserControl, when set, restarts the browser with WebDriver BiDi listening on BrowserPort
+	// and fails unless it listens soon. It runs in one desktop on request, never in the image: a
+	// browser with remote control on tells sites it is automated, and changing it needs no new
+	// Version. Empty means the entry does not offer browser control.
+	BrowserControl string
+	// NormalBrowser undoes a failed BrowserControl: it stops the browser and starts it again
+	// without remote control. It is set whenever BrowserControl is.
+	NormalBrowser string
 }
 
 // Default is the entry used when none is named. Desktops made before the catalog existed
@@ -65,7 +73,9 @@ i=0
 while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 20 ]; do i=$((i + 1)); sleep 0.25; done
 rm -rf /root/.mozilla /root/.config/mozilla /root/.cache/mozilla
 true`,
-	WindowClass: "firefox",
+	WindowClass:    "firefox",
+	BrowserControl: firefoxBrowserControl,
+	NormalBrowser:  firefoxNormalBrowser,
 }
 
 // Ubuntu is Ubuntu 26.04 with xfwm4, xfce4-panel and Google Chrome, which runs as the user adf.
@@ -109,3 +119,38 @@ func Names() []string {
 	}
 	return out
 }
+
+// BrowserPort is where the browser listens for WebDriver BiDi inside a desktop with browser control.
+const BrowserPort = 9222
+
+// firefoxBrowserControl is Debian's BrowserControl: it restarts Firefox with WebDriver BiDi on
+// BrowserPort and fails unless it listens within 30 seconds (navigator.webdriver is then true).
+// The page the desktop showed is lost.
+const firefoxBrowserControl = `pkill -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
+pkill -KILL -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 8 ]; do i=$((i + 1)); sleep 0.25; done
+cd /tmp
+: >/tmp/firefox.log
+DISPLAY=:1 setsid nohup firefox-esr --new-instance --remote-debugging-port 9222 >>/tmp/firefox.log 2>&1 </dev/null &
+i=0
+until grep -q "WebDriver BiDi listening" /tmp/firefox.log 2>/dev/null || [ "$i" -ge 120 ]; do
+  [ "$i" -lt 8 ] || pgrep -x firefox-esr >/dev/null || break
+  i=$((i + 1)); sleep 0.25
+done
+grep -q "WebDriver BiDi listening" /tmp/firefox.log && exit 0
+echo "Firefox did not report WebDriver BiDi listening" >&2
+tail -n 5 /tmp/firefox.log >&2
+exit 1`
+
+// firefoxNormalBrowser is Debian's NormalBrowser: it stops any Firefox, then runs desktop-start,
+// which starts only what is missing, so Firefox comes back without remote control.
+const firefoxNormalBrowser = `pkill -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 40 ]; do i=$((i + 1)); sleep 0.25; done
+pkill -KILL -x firefox-esr
+i=0
+while pgrep -x firefox-esr >/dev/null && [ "$i" -lt 8 ]; do i=$((i + 1)); sleep 0.25; done
+desktop-start`

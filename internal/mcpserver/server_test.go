@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,6 +54,10 @@ func connectWith(t *testing.T, rt *fleettest.Fake, opts Options) *mcp.ClientSess
 	ctx := context.Background()
 	m := fleet.NewManager(rt, nil)
 	m.Settle = 0
+	// Never bind a real port in tests.
+	var nextPort atomic.Int64
+	nextPort.Store(49151)
+	m.FreePort = func() (int, error) { return int(nextPort.Add(1)), nil }
 	server := New(m, opts)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, st, nil)
@@ -634,4 +640,334 @@ func TestCreateDesktopDoesNotWaitForAnotherOSTemplateBuild(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the Ubuntu create never finished")
 	}
+}
+
+func TestCreateDesktopWithBrowserControl(t *testing.T) {
+	rt := newTestRuntime()
+	cs := connect(t, rt)
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if !strings.Contains(text(res), "browser control: ws://127.0.0.1:") {
+		t.Fatalf("text = %q", text(res))
+	}
+	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "publish adf-a ") {
+		t.Fatal("no port was published")
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	var out struct {
+		Desktops []struct {
+			Name    string `json:"name"`
+			OS      string `json:"os"`
+			BidiURL string `json:"bidi_url"`
+		} `json:"desktops"`
+	}
+	b, _ := json.Marshal(list.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Desktops) == 1 && out.Desktops[0].OS != "debian" {
+		t.Fatalf("os = %q, want debian", out.Desktops[0].OS)
+	}
+	if len(out.Desktops) != 1 || !strings.HasPrefix(out.Desktops[0].BidiURL, "ws://127.0.0.1:") || !strings.HasSuffix(out.Desktops[0].BidiURL, "/session") {
+		t.Fatalf("list = %+v", out)
+	}
+	if !strings.Contains(text(res), "browser control: "+out.Desktops[0].BidiURL+" ") {
+		t.Fatalf("create text %q does not carry the list's URL %q", text(res), out.Desktops[0].BidiURL)
+	}
+}
+
+func TestCreateDesktopWithoutBrowserControlLeavesFirefoxAlone(t *testing.T) {
+	rt := newTestRuntime()
+	cs := connect(t, rt)
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a"})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if strings.Contains(text(res), "browser control") {
+		t.Fatalf("text = %q", text(res))
+	}
+	for _, c := range rt.Calls() {
+		if strings.Contains(c, "publish") || strings.Contains(c, "remote-debugging-port") {
+			t.Fatalf("unexpected call %q", c)
+		}
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	b, _ := json.Marshal(list.StructuredContent)
+	if strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
+	}
+}
+
+func TestCreateDesktopBrowserControlFailureSaysSo(t *testing.T) {
+	rt := newTestRuntime()
+	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	res := call(t, cs, "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	// Callers match /browser control failed/ and splits at "): ".
+	if !res.IsError || !strings.Contains(text(res), "browser control failed") || !strings.Contains(text(res), "(delete it or use it without)") ||
+		!strings.Contains(text(res), `): browser control in "a": `) {
+		t.Fatalf("res = %v %q", res.IsError, text(res))
+	}
+	if !strings.Contains(strings.Join(rt.Calls(), "\n"), "sh -c "+image.Debian.NormalBrowser) {
+		t.Fatal("the normal browser was not restored")
+	}
+	list := call(t, cs, "list_desktops", map[string]any{})
+	if b, _ := json.Marshal(list.StructuredContent); !strings.Contains(string(b), `"name":"a"`) || strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
+	}
+	ev := rec.all()
+	if len(ev) != 1 || ev[0].OK || ev[0].Detail != "debian, browser control" || !strings.Contains(ev[0].Error, "browser control failed") {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopBrowserNotRestoredSaysDelete(t *testing.T) {
+	rt := newTestRuntime()
+	rt.PublishFunc = func(string, int, int) error { return errors.New("no port") }
+	base := rt.ExecFunc
+	rt.ExecFunc = func(m, u string, argv []string) ([]byte, error) {
+		if len(argv) == 3 && argv[2] == image.Debian.NormalBrowser {
+			return nil, errors.New("exec failed")
+		}
+		return base(m, u, argv)
+	}
+	res := call(t, connect(t, rt), "create_desktop", map[string]any{"name": "a", "browser_control": true})
+	got := text(res)
+	if !res.IsError || !strings.Contains(got, "browser control failed") || !strings.Contains(got, "(delete it: its normal browser could not be restarted)") ||
+		strings.Contains(got, "use it without") || !strings.Contains(got, `): browser control in "a": `) {
+		t.Fatalf("res = %v %q", res.IsError, got)
+	}
+}
+
+func TestListDesktopsHidesBidiURLUnlessRunning(t *testing.T) {
+	rt := newTestRuntime()
+	rt.Machines["adf-a"] = &smolvm.Machine{Name: "adf-a", State: "stopped", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop},
+		PortMappings: []smolvm.PortMapping{{Host: 49200, Guest: image.BrowserPort}}}
+	b, _ := json.Marshal(call(t, connect(t, rt), "list_desktops", map[string]any{}).StructuredContent)
+	if strings.Contains(string(b), "bidi_url") {
+		t.Fatalf("list = %s", b)
+	}
+}
+
+func TestCreateDesktopActivityDetail(t *testing.T) {
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"name": "a", "browser_control": true}, "debian, browser control"},
+		{map[string]any{"name": "b", "os": "debian", "browser_control": true}, "debian, browser control"},
+		{map[string]any{"name": "c"}, "debian"},
+	} {
+		rec := &memRecorder{}
+		cs := connectWith(t, newTestRuntime(), Options{Version: "test", Activity: rec})
+		if res := call(t, cs, "create_desktop", tc.args); res.IsError {
+			t.Fatal(text(res))
+		}
+		if ev := rec.all(); len(ev) != 1 || ev[0].Detail != tc.want {
+			t.Fatalf("events = %+v, want detail %q", ev, tc.want)
+		}
+	}
+}
+
+func TestCreateDetailNamesTheOSAndBrowserControl(t *testing.T) {
+	for in, want := range map[createIn]string{
+		{Name: "a"}:                                     "debian",
+		{Name: "a", OS: "ubuntu"}:                       "ubuntu",
+		{Name: "a", BrowserControl: true}:               "debian, browser control",
+		{Name: "a", OS: "ubuntu", BrowserControl: true}: "ubuntu, browser control",
+	} {
+		if got := createDetail(in); got != want {
+			t.Errorf("createDetail(%+v) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestQuietScreenshotLeavesOnlyAQuietMark(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	if res.IsError {
+		t.Fatal(text(res))
+	}
+	if imgs := images(res); len(imgs) != 1 || !bytes.Equal(imgs[0], testPNG) {
+		t.Fatal("a quiet screenshot must still return the image")
+	}
+	ev := rec.all()
+	if len(ev) != 1 || !ev[0].Quiet || ev[0].Desktop != "a" || ev[0].Action != "screenshot" || ev[0].Time.IsZero() {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietScreenshotErrorTextIsNotRecorded(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	if res := call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true, "wait_seconds": 31}); !res.IsError {
+		t.Fatal("expected a tool error")
+	}
+	for _, e := range rec.all() {
+		if !e.Quiet || e.Error != "" || e.Detail != "" {
+			t.Fatalf("event = %+v", e)
+		}
+	}
+}
+
+func TestQuietMarksAreThrottledPerDesktop(t *testing.T) {
+	rec := &memRecorder{}
+	rt := desktopRuntime()
+	rt.Machines["adf-b"] = &smolvm.Machine{Name: "adf-b", State: "running", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop}}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	for i := 0; i < 5; i++ {
+		call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	}
+	call(t, cs, "screenshot", map[string]any{"desktop": "b", "quiet": true})
+	ev := rec.all()
+	if len(ev) != 2 || ev[0].Desktop != "a" || ev[1].Desktop != "b" {
+		t.Fatalf("events = %+v", ev)
+	}
+	// A normal screenshot is never throttled.
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	if ev := rec.all(); len(ev) != 4 || ev[3].Quiet {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietMarkIsWrittenAgainAfterTheInterval(t *testing.T) {
+	old := quietInterval
+	quietInterval = 0
+	defer func() { quietInterval = old }()
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	if ev := rec.all(); len(ev) != 2 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestQuietScreenshotCountsAsActivity(t *testing.T) {
+	log := &activity.Log{Path: filepath.Join(t.TempDir(), "activity.jsonl")}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: log})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": true})
+	last, err := activity.LastActive(log.Path)
+	if err != nil || last["a"].IsZero() {
+		t.Fatalf("last = %v err = %v", last, err)
+	}
+}
+
+func TestNormalScreenshotIsRecorded(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, desktopRuntime(), Options{Version: "test", Activity: rec})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a"})
+	call(t, cs, "screenshot", map[string]any{"desktop": "a", "quiet": false})
+	if ev := rec.all(); len(ev) != 2 || ev[0].Action != "screenshot" || ev[0].Quiet || ev[1].Quiet {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestScreenshotQuietIsOptionalInTheSchema(t *testing.T) {
+	cs := connect(t, newTestRuntime())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "screenshot" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Properties["quiet"]; !ok {
+			t.Fatalf("no quiet property: %s", raw)
+		}
+		if len(s.Required) != 1 || s.Required[0] != "desktop" {
+			t.Fatalf("required = %v", s.Required)
+		}
+		return
+	}
+	t.Fatal("screenshot tool not listed")
+}
+
+func TestCreateDesktopBrowserControlIsOptionalInTheSchema(t *testing.T) {
+	cs := connect(t, newTestRuntime())
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := s.Properties["browser_control"]; !ok {
+			t.Fatalf("no browser_control property: %s", raw)
+		}
+		if len(s.Required) != 1 || s.Required[0] != "name" {
+			t.Fatalf("required = %v", s.Required)
+		}
+		return
+	}
+	t.Fatal("create_desktop tool not listed")
+}
+
+func TestCreateDesktopRefusesBrowserControlOnUbuntuBeforeTemplateWork(t *testing.T) {
+	rt := newTestRuntime() // no Ubuntu template: any template work would show in the calls
+	rec := &memRecorder{}
+	cs := connectWith(t, rt, Options{Version: "test", Activity: rec})
+	res := call(t, cs, "create_desktop", map[string]any{"name": "u", "os": "ubuntu", "browser_control": true})
+	want := `browser_control works only with os "debian" (Firefox); ubuntu desktops do not offer it yet`
+	if !res.IsError || text(res) != want {
+		t.Fatalf("res = %v %q, want the error %q", res.IsError, text(res), want)
+	}
+	if calls := rt.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %q, want none", calls)
+	}
+	if _, ok := rt.Machines["adf-u"]; ok {
+		t.Fatal("a refused create must not make the desktop")
+	}
+	if ev := rec.all(); len(ev) != 1 || ev[0].OK || ev[0].Detail != "ubuntu, browser control" || ev[0].Error != want {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCreateDesktopBrowserControlSaysDebianOnly(t *testing.T) {
+	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		if d := s.Properties["browser_control"].Description; !strings.HasPrefix(d, `Debian only (os "debian", with Firefox)`) {
+			t.Fatalf("browser_control description = %q", d)
+		}
+		return
+	}
+	t.Fatal("create_desktop tool not listed")
 }

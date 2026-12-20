@@ -203,7 +203,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, fleet.ErrNotFound), smolvm.IsNotFound(err):
 		status = http.StatusNotFound
-	case errors.Is(err, fleet.ErrExists):
+	case errors.Is(err, fleet.ErrExists), errors.Is(err, fleet.ErrBrowserControlNoPause):
 		status = http.StatusConflict
 	}
 	writeMessage(w, status, err.Error())
@@ -381,10 +381,14 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if events == nil {
-		events = []activity.Event{}
+	// Quiet events only mark a desktop as in use (for the idle pauser); people do not see them.
+	shown := []activity.Event{}
+	for _, e := range events {
+		if !e.Quiet {
+			shown = append(shown, e)
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": events, "cursor": cursor})
+	writeJSON(w, http.StatusOK, map[string]any{"events": shown, "cursor": cursor})
 }
 
 // frameCache keeps the latest frame per desktop so several viewers share one capture.
