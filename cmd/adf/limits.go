@@ -39,7 +39,8 @@ func limitsFromEnv(l fleet.Limits) (fleet.Limits, error) {
 }
 
 // idleFromEnv returns how long a desktop may sit idle before it is paused (ADF_IDLE_PAUSE,
-// a duration such as 10m; 0 turns pausing off).
+// a duration such as 10m; 0 turns pausing off). The same time also stops the templates other
+// than Debian's that no new desktop has used.
 func idleFromEnv() (time.Duration, error) {
 	raw := os.Getenv("ADF_IDLE_PAUSE")
 	if raw == "" {
@@ -55,10 +56,11 @@ func idleFromEnv() (time.Duration, error) {
 	return d, nil
 }
 
-// runIdlePauser pauses idle desktops once a minute until ctx is done. It needs the activity
-// log to know when desktops were last used, so it does nothing without one.
+// runIdlePauser, once a minute until ctx is done, pauses idle desktops and stops templates
+// other than the default that no create has used for idle. Pausing desktops needs the
+// activity log (logPath) to know when they were last used; stopping templates does not.
 func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle time.Duration) {
-	if idle <= 0 || logPath == "" {
+	if idle <= 0 {
 		return
 	}
 	ticker := time.NewTicker(time.Minute)
@@ -68,10 +70,23 @@ func runIdlePauser(ctx context.Context, f *fleet.Manager, logPath string, idle t
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			last, _ := activity.LastActive(logPath)
-			_, _ = f.PauseIdle(ctx, last, idle, time.Now())
+			idleTick(ctx, f, logPath, idle, time.Now())
 		}
 	}
+}
+
+// idleTick is one pass of runIdlePauser: it pauses idle desktops (only when there is an
+// activity log) and stops idle templates other than the default.
+func idleTick(ctx context.Context, f *fleet.Manager, logPath string, idle time.Duration, now time.Time) {
+	began := time.Now()
+	if logPath != "" {
+		last, _ := activity.LastActive(logPath)
+		_, _ = f.PauseIdle(ctx, last, idle, now)
+	}
+	// Pausing many desktops can take a while. A create that stamps a template meanwhile
+	// would look like it is from the future relative to the stale now, which counts as
+	// idle, so judge the templates at the time of this check.
+	_, _ = f.StopIdleTemplates(ctx, idle, now.Add(time.Since(began)))
 }
 
 // humanDuration prints whole minutes as "10 min" and anything else as Go does ("45s").

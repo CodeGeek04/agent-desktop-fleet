@@ -36,10 +36,10 @@ func TestFleetEndToEnd(t *testing.T) {
 	defer cancel()
 	m := fleet.NewManager(smolvm.New(smolvmBin(t), runner.Exec{}), os.Stderr)
 
-	if err := m.EnsureTemplate(ctx); err != nil {
+	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.WarmTemplate(ctx); err != nil {
+	if err := m.WarmTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -47,7 +47,7 @@ func TestFleetEndToEnd(t *testing.T) {
 	for _, n := range names {
 		_ = m.Delete(ctx, n) // leftovers from an earlier failed run
 		start := time.Now()
-		if _, err := m.CreateDesktop(ctx, n); err != nil {
+		if _, err := m.CreateDesktop(ctx, n, ""); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("created %s in %s", n, time.Since(start))
@@ -107,14 +107,14 @@ func TestPauseSaveAndRestore(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	m := fleet.NewManager(smolvm.New(smolvmBin(t), runner.Exec{}), os.Stderr)
-	if err := m.EnsureTemplate(ctx); err != nil {
+	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"it-save", "it-restored"} {
 		_ = m.Delete(ctx, n)
 		t.Cleanup(func() { _ = m.Delete(context.Background(), n) })
 	}
-	if _, err := m.CreateDesktop(ctx, "it-save"); err != nil {
+	if _, err := m.CreateDesktop(ctx, "it-save", ""); err != nil {
 		t.Fatal(err)
 	}
 	// /dev/shm lives in memory only, so the marker comes back only if memory does.
@@ -147,8 +147,12 @@ func TestPauseSaveAndRestore(t *testing.T) {
 	if err := m.Delete(ctx, "it-save"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Restore(ctx, path, "it-restored"); err != nil {
+	restored, err := m.Restore(ctx, path, "it-restored")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if restored.OS != "debian" {
+		t.Fatalf("restored desktop's OS = %q, want debian", restored.OS)
 	}
 	if got := marker("it-restored"); got != "kept-in-memory" {
 		t.Fatalf("after save and restore: marker = %q", got)
