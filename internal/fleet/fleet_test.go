@@ -1139,3 +1139,83 @@ func TestBrowserPortIgnoresOtherMappings(t *testing.T) {
 		t.Fatalf("browserPort = %d, want 3333", p)
 	}
 }
+
+func browserDesktop(rt *fleettest.Fake, name, state string) {
+	rt.Machines["adf-"+name] = desktopMachine(name, state, time.Now().Add(-time.Hour))
+	rt.Machines["adf-"+name].PortMappings = []smolvm.PortMapping{{Host: 49152, Guest: image.BrowserPort, Protocol: "tcp"}}
+}
+
+func TestPauseAndSleepRefuseABrowserControlDesktop(t *testing.T) {
+	want := `desktop "a" has browser control and cannot be paused: smolvm cannot resume it (stop or delete it instead)`
+	for _, unsupported := range []string{"", "not on this host"} {
+		rt := fleettest.New()
+		browserDesktop(rt, "a", "running")
+		m := testManager(rt)
+		m.PauseUnsupported = unsupported
+		if err := m.Pause(ctx, "a"); err == nil || err.Error() != want || !errors.Is(err, ErrBrowserControlNoPause) {
+			t.Fatalf("Pause err = %v, want %q", err, want)
+		}
+		if _, err := m.Sleep(ctx, "a"); err == nil || err.Error() != want {
+			t.Fatalf("Sleep err = %v, want %q", err, want)
+		}
+		if got := rt.Calls(); len(got) != 0 {
+			t.Fatalf("calls = %q, want none", got)
+		}
+	}
+}
+
+func TestPauseIdleSkipsBrowserControlDesktopsAndLogsOnce(t *testing.T) {
+	now := time.Now()
+	rt := fleettest.New()
+	browserDesktop(rt, "bc", "running")
+	rt.Machines["adf-old"] = desktopMachine("old", "running", now.Add(-time.Hour))
+	m := testManager(rt)
+	var log strings.Builder
+	m.Log = &log
+	for i := 0; i < 3; i++ {
+		paused, err := m.PauseIdle(ctx, nil, 10*time.Minute, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && !reflect.DeepEqual(paused, []string{"old"}) {
+			t.Fatalf("paused = %q, want only old", paused)
+		}
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	if strings.Contains(calls, "pause adf-bc") {
+		t.Fatalf("a browser control desktop was paused:\n%s", calls)
+	}
+	if n := strings.Count(log.String(), `"bc"`); n != 1 {
+		t.Fatalf("log mentions bc %d times, want once:\n%s", n, log.String())
+	}
+}
+
+func TestSaveRefusesABrowserControlDesktop(t *testing.T) {
+	for _, state := range []string{"running", "stopped"} {
+		rt := fleettest.New()
+		browserDesktop(rt, "a", state)
+		err := testManager(rt).Save(ctx, "a", "/tmp/a.checkpoint", "")
+		if err == nil || !strings.Contains(err.Error(), "cannot be saved") || !errors.Is(err, ErrBrowserControlNoPause) {
+			t.Fatalf("%s: err = %v, want a cannot be saved error", state, err)
+		}
+		if got := rt.Calls(); len(got) != 0 {
+			t.Fatalf("%s: calls = %q, want none", state, got)
+		}
+	}
+}
+
+func TestPauseAndSaveStillWorkForANormalDesktop(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-n"] = desktopMachine("n", "running", time.Now())
+	m := testManager(rt)
+	if err := m.Pause(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(ctx, "n", "/tmp/n.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	if !strings.Contains(calls, "pause adf-n") || !strings.Contains(calls, "checkpoint") {
+		t.Fatalf("calls:\n%s", calls)
+	}
+}

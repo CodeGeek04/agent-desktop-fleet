@@ -92,7 +92,8 @@ type Manager struct {
 
 	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
 
-	browserGates sync.Map // machine name -> chan struct{} (cap 1): one EnableBrowserControl per desktop
+	noPauseLogged sync.Map // machine name -> true once PauseIdle has said it skips the desktop
+	browserGates  sync.Map // machine name -> chan struct{} (cap 1): one EnableBrowserControl per desktop
 }
 
 // NewManager returns a Manager with default settings.
@@ -423,6 +424,9 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 // Sleep frees a running desktop's memory: it pauses the desktop where pausing works, and
 // stops it otherwise (files kept, open windows closed). It reports "paused" or "stopped".
 func (m *Manager) Sleep(ctx context.Context, name string) (string, error) {
+	if err := m.refuseBrowserControl(ctx, name, "paused"); err != nil {
+		return "", err
+	}
 	if m.PauseUnsupported != "" {
 		return "stopped", m.Stop(ctx, name)
 	}
@@ -435,10 +439,25 @@ func (m *Manager) Pause(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if browserPort(*mc) != 0 {
+		return browserNoPause{name, "paused"}
+	}
 	if mc.State != "running" {
 		return nil
 	}
 	return m.RT.Pause(ctx, mc.Name)
+}
+
+// refuseBrowserControl fails for a desktop with browser control, which smolvm cannot pause or save.
+func (m *Manager) refuseBrowserControl(ctx context.Context, name, verb string) error {
+	mc, err := m.mustFind(ctx, name)
+	if err != nil {
+		return err
+	}
+	if browserPort(*mc) != 0 {
+		return browserNoPause{name, verb}
+	}
+	return nil
 }
 
 // Delete stops a desktop if it runs and removes it. A desktop that will not stop cleanly
@@ -467,6 +486,9 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 	mc, err := m.mustFind(ctx, name)
 	if err != nil {
 		return err
+	}
+	if browserPort(*mc) != 0 {
+		return browserNoPause{name, "saved"}
 	}
 	was := mc.State
 	if was != "running" {
@@ -739,6 +761,12 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 			continue
 		}
 		name := strings.TrimPrefix(mc.Name, DesktopPrefix)
+		if browserPort(mc) != 0 {
+			if _, seen := m.noPauseLogged.LoadOrStore(mc.Name, true); !seen {
+				m.logf(ctx, "not pausing idle desktop %q: it has browser control and smolvm cannot resume it", name)
+			}
+			continue
+		}
 		var last time.Time
 		if mc.CreatedAt > 0 {
 			last = time.Unix(mc.CreatedAt, 0)
@@ -808,6 +836,19 @@ func (m *Manager) EnableBrowserControl(ctx context.Context, name string) (int, e
 	}
 	return port, nil
 }
+
+// ErrBrowserControlNoPause marks a refusal to pause or save a desktop with browser control:
+// its port is published on a template that runs on TSI networking, and smolvm cannot restore
+// a checkpoint of such a machine (and then cannot stop it either).
+var ErrBrowserControlNoPause = errors.New("desktop has browser control")
+
+// browserNoPause is the refusal's error: its own text, matching ErrBrowserControlNoPause.
+type browserNoPause struct{ name, verb string }
+
+func (e browserNoPause) Error() string {
+	return fmt.Sprintf("desktop %q has browser control and cannot be %s: smolvm cannot resume it (stop or delete it instead)", e.name, e.verb)
+}
+func (e browserNoPause) Is(target error) bool { return target == ErrBrowserControlNoPause }
 
 // ErrBrowserNotRestored marks an EnableBrowserControl failure after which the normal Firefox could
 // not be started again, so the desktop may have no browser. Test with errors.Is.

@@ -119,7 +119,9 @@ need it.
 Firefox allows one session at a time, so always end it with `session.end`. A client that exits
 without `session.end` blocks new sessions until Firefox restarts. Firefox closed and reopened
 inside the desktop comes back without remote control. In both cases, and after a stop and start,
-the URL stops working: create a new desktop with `browser_control`.
+the URL stops working: create a new desktop with `browser_control`. Such a desktop cannot be
+paused or saved (smolvm cannot resume it), and idle pausing leaves it running: delete it when you
+are done.
 
 A recorder that takes a screenshot every second can pass `quiet: true` to keep those frames out
 of the console's activity feed. They still count as activity, so a desktop being recorded is not

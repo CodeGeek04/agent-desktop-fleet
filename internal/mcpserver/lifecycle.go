@@ -59,7 +59,8 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "pause_desktop",
 		Description: "Pause a desktop to free its memory and CPU. It keeps everything, including open windows, " +
-			"and the next action on it (or start_desktop) resumes it in a few seconds. Idle desktops are paused automatically.",
+			"and the next action on it (or start_desktop) resumes it in a few seconds. Idle desktops are paused automatically. " +
+			"A desktop created with browser_control cannot be paused (smolvm cannot resume it) and is never paused automatically: delete it when done.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), IdempotentHint: true, OpenWorldHint: ptr(false)},
 	}, recorded(t, "pause_desktop", nameOf, nil, t.pauseDesktop))
 
