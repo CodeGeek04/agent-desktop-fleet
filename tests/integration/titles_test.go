@@ -89,4 +89,13 @@ func TestTitlesSurviveSaveAndRestore(t *testing.T) {
 	if out, err := m.Exec(ctx, restored.Name, "sh", "-c", "ls /tmp/adf-pwned /tmp/adf-pwned2 2>/dev/null || true"); err != nil || len(out) != 0 {
 		t.Fatalf("the description ran as a command: %q, %v", out, err)
 	}
+
+	// Clearing both removes both labels in one smolvm call.
+	empty := ""
+	if _, err := m.Edit(ctx, restored.Name, fleet.EditOptions{Title: &empty, Description: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(restored.Name); got.Title != "" || got.Description != "" {
+		t.Fatalf("after clearing: title %q, description %q", got.Title, got.Description)
+	}
 }
