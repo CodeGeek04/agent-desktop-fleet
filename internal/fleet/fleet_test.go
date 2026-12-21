@@ -798,7 +798,10 @@ func TestSaveRunningDesktop(t *testing.T) {
 	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", "/s"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"checkpoint adf-a to /s/a.checkpoint store=/s"}
+	want := []string{
+		"exec adf-a sh -c cat > /etc/adf-meta.json.new && mv -f /etc/adf-meta.json.new /etc/adf-meta.json", // title and description
+		"checkpoint adf-a to /s/a.checkpoint store=/s",
+	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
@@ -854,6 +857,7 @@ func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
 		"restore adf-b from /s/a.checkpoint adf.role=desktop",
 		"start adf-b branchable=false",
 		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
+		"exec adf-b sh -c head -c 16384 /etc/adf-meta.json 2>/dev/null || true",
 		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {

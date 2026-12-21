@@ -1,13 +1,17 @@
 package fleet
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -307,5 +311,220 @@ func TestEditReportsALabelFailure(t *testing.T) {
 	_, err := testManager(rt).Edit(ctx, "a", EditOptions{Title: ptr("x")})
 	if err == nil || !strings.Contains(err.Error(), "label store unavailable") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+const (
+	writeMetaCall = "exec adf-a sh -c cat > /etc/adf-meta.json.new && mv -f /etc/adf-meta.json.new /etc/adf-meta.json"
+	readMetaCall  = "sh -c head -c 16384 /etc/adf-meta.json 2>/dev/null || true"
+)
+
+// metaWrites records what Save writes into the guest's /etc/adf-meta.json; fail makes the write fail.
+func metaWrites(rt *fleettest.Fake, fail error) *[]string {
+	var mu sync.Mutex
+	var got []string
+	rt.ExecFunc = func(_, stdin string, argv []string) ([]byte, error) {
+		if strings.Contains(strings.Join(argv, " "), "> /etc/adf-meta.json") {
+			if fail != nil {
+				return nil, fail
+			}
+			mu.Lock()
+			got = append(got, stdin)
+			mu.Unlock()
+		}
+		return nil, nil
+	}
+	return &got
+}
+
+func TestSaveWritesTheTitleIntoTheDesktopFirst(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "Shop, v=2 \u00e9\U0001F600", `Buys a "backpack"; $(rm -rf /)`)
+	writes := metaWrites(rt, nil)
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{writeMetaCall, "checkpoint adf-a to /s/a.checkpoint"}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	if len(*writes) != 1 {
+		t.Fatalf("writes = %q", *writes)
+	}
+	var meta struct{ Title, Description string }
+	if err := json.Unmarshal([]byte((*writes)[0]), &meta); err != nil {
+		t.Fatalf("not JSON: %q: %v", (*writes)[0], err)
+	}
+	if meta.Title != "Shop, v=2 \u00e9\U0001F600" || meta.Description != `Buys a "backpack"; $(rm -rf /)` {
+		t.Fatalf("meta = %+v", meta)
+	}
+}
+
+func TestSaveWithoutATitleWritesAnEmptyRecord(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "a", "running")
+	writes := metaWrites(rt, nil)
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Written even when empty, so a title cleared since an earlier restore does not come back.
+	if len(*writes) != 1 || (*writes)[0] != "{}" {
+		t.Fatalf("writes = %q, want {}", *writes)
+	}
+}
+
+func TestSaveWakesADesktopBeforeWritingItsTitle(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "paused", "Shop", "")
+	metaWrites(rt, nil)
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := rt.Calls()
+	n := len(got)
+	if got[0] != "resume adf-a" || got[n-3] != writeMetaCall || got[n-2] != "checkpoint adf-a to /s/a.checkpoint" || got[n-1] != "pause adf-a" {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestSaveStillSavesWhenTheTitleCannotBeWritten(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "Shop", "")
+	metaWrites(rt, errors.New("read-only file system"))
+	m := testManager(rt)
+	var log bytes.Buffer
+	m.Log = &log
+	if err := m.Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatalf("err = %v, want the save to go ahead", err)
+	}
+	if got := rt.Calls(); got[len(got)-1] != "checkpoint adf-a to /s/a.checkpoint" {
+		t.Fatalf("calls = %q, want a checkpoint", got)
+	}
+	if !strings.Contains(log.String(), "read-only file system") || !strings.Contains(log.String(), "title") {
+		t.Fatalf("log = %q, want a warning with the cause", log.String())
+	}
+}
+
+// guestSays makes Exec print out for any command line that mentions path, and nothing otherwise.
+// A nil value makes that command fail.
+func guestSays(rt *fleettest.Fake, out map[string]*string) {
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		joined := strings.Join(argv, " ")
+		for path, v := range out {
+			if strings.Contains(joined, path) {
+				if v == nil {
+					return nil, errors.New("exec failed")
+				}
+				return []byte(*v), nil
+			}
+		}
+		return nil, nil
+	}
+}
+
+func TestRestoreBringsBackTheTitleAndDescription(t *testing.T) {
+	rt := fleettest.New()
+	guestSays(rt, map[string]*string{"/etc/adf-meta.json": ptr(`{"title":"Shop, v=2 \u00e9","description":"Buys a backpack"}` + "\n")})
+	d, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Title != "Shop, v=2 \u00e9" || d.Description != "Buys a backpack" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	want := []string{
+		"restore adf-b from /s/a.checkpoint adf.role=desktop",
+		"start adf-b branchable=false",
+		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
+		"exec adf-b " + readMetaCall,
+		"label adf-b adf.description=Buys a backpack,adf.title=Shop, v=2 \u00e9",
+		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
+	}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	ds, _ := testManager(rt).List(ctx)
+	if len(ds) != 1 || ds[0].Title != d.Title || ds[0].Description != d.Description {
+		t.Fatalf("list = %+v", ds)
+	}
+}
+
+func TestRestoreSetsTheOSAndTitleInOneCall(t *testing.T) {
+	rt := fleettest.New()
+	guestSays(rt, map[string]*string{"/etc/adf-os": ptr("ubuntu\n"), "/etc/adf-meta.json": ptr(`{"title":"Chrome run"}`)})
+	if _, err := testManager(rt).Restore(ctx, "/s/u.checkpoint", "u"); err != nil {
+		t.Fatal(err)
+	}
+	labels := 0
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "label ") {
+			labels++
+			if c != "label adf-u adf.os=ubuntu,adf.title=Chrome run" {
+				t.Fatalf("label call = %q", c)
+			}
+		}
+	}
+	if labels != 1 {
+		t.Fatalf("calls = %q, want one label call", rt.Calls())
+	}
+}
+
+func TestRestoreSalvagesWhatTheGuestWrote(t *testing.T) {
+	long := strings.Repeat("t", MaxTitle+20)
+	longDesc := strings.Repeat("\u00e9", MaxDescription+50)
+	for _, tc := range []struct {
+		file, title, description string
+	}{
+		{"", "", ""},         // a save made before titles: no file
+		{"not json", "", ""}, // garbage
+		{"{}", "", ""},       // saved without a title
+		{`{"title": 5, "description": "kept"}`, "", "kept"},
+		{`{"title": "two\nlines", "description": "tab\there"}`, "", ""},
+		{`{"title": "` + long + `", "description": "` + longDesc + `"}`, long[:MaxTitle], longDesc[:2*MaxDescription]},
+		{`{"title": "  padded  ", "extra": {"x": 1}}`, "padded", ""},
+		{`{"title": "` + strings.Repeat("x", 20000) + `"}`, "", ""}, // larger than the read limit: cut, so not JSON
+	} {
+		rt := fleettest.New()
+		file := tc.file
+		if len(file) > 16384 {
+			file = file[:16384] // what head -c leaves
+		}
+		guestSays(rt, map[string]*string{"/etc/adf-meta.json": &file})
+		d, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "b")
+		if err != nil {
+			t.Fatalf("file %.40q: err = %v, want the restore to go ahead", tc.file, err)
+		}
+		if d.Title != tc.title || d.Description != tc.description {
+			t.Errorf("file %.40q: desktop = %+v, want title %q and description %q", tc.file, d, tc.title, tc.description)
+		}
+		labels := rt.Machines["adf-b"].Labels
+		if labels[LabelTitle] != tc.title || labels[LabelDescription] != tc.description {
+			t.Errorf("file %.40q: labels = %v", tc.file, labels)
+		}
+	}
+}
+
+func TestRestoreGoesAheadWhenTheTitleCannotBeRead(t *testing.T) {
+	rt := fleettest.New()
+	guestSays(rt, map[string]*string{"/etc/adf-meta.json": nil})
+	d, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "b")
+	if err != nil || d.Title != "" {
+		t.Fatalf("desktop = %+v, err = %v", d, err)
+	}
+	if _, ok := rt.Machines["adf-b"]; !ok {
+		t.Fatal("the restored desktop must stay")
+	}
+}
+
+func TestRestoreWithoutANamePicksAnID(t *testing.T) {
+	rt := fleettest.New()
+	desktopIn(rt, "d-00000000", "running")
+	fixedIDs(t, "d-00000000", "d-0000000a")
+	d, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "")
+	if err != nil || d.Name != "d-0000000a" || d.Machine != "adf-d-0000000a" {
+		t.Fatalf("desktop = %+v, err = %v", d, err)
+	}
+	if got := rt.Calls(); got[0] != "restore adf-d-0000000a from /s/a.checkpoint adf.role=desktop" {
+		t.Fatalf("calls = %q", got)
 	}
 }

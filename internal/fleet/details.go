@@ -1,12 +1,16 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 // A desktop's title and description are free text that people and agents give it, kept as
@@ -110,4 +114,71 @@ func (m *Manager) Edit(ctx context.Context, name string, e EditOptions) (Desktop
 	}
 	mc.Labels = labels
 	return desktopOf(*mc), nil
+}
+
+// metaFile holds a desktop's title and description inside it while it is saved: smolvm
+// checkpoints do not keep labels, so Save writes the file and Restore reads it back, as
+// /etc/adf-os does for the OS. It is JSON, such as {"title":"Shop","description":"..."}.
+const metaFile = "/etc/adf-meta.json"
+
+// maxMetaRead caps what Restore reads of metaFile. The guest controls the file; anything Save
+// writes is a few KB at most.
+const maxMetaRead = 16 << 10
+
+type guestMeta struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// writeMeta writes a desktop's title and description into it. The text goes in on stdin, never
+// into the shell command line. It writes an empty record too, so an older title in the file
+// cannot come back.
+func (m *Manager) writeMeta(ctx context.Context, mc smolvm.Machine) error {
+	b, err := json.Marshal(guestMeta{Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]})
+	if err != nil {
+		return err
+	}
+	_, err = m.RT.Exec(ctx, mc.Name, bytes.NewReader(b), "sh", "-c", "cat > "+metaFile+".new && mv -f "+metaFile+".new "+metaFile)
+	return err
+}
+
+// restoredMeta reads the title and description Save wrote into a restored desktop. A copy from
+// an older adf has no file, and the guest could have written anything, so it never fails: what
+// cannot be read is dropped, text that is too long is cut, and text that is not one line is dropped.
+func (m *Manager) restoredMeta(ctx context.Context, name, machine string) guestMeta {
+	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", fmt.Sprintf("head -c %d %s 2>/dev/null || true", maxMetaRead, metaFile))
+	if err != nil {
+		m.logf(ctx, "could not read the title and description of %q (%v); restoring it without them", name, err)
+		return guestMeta{}
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return guestMeta{} // saved by an adf without titles
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(out, &fields); err != nil {
+		m.logf(ctx, "the title and description saved in %q are unreadable; restoring it without them", name)
+		return guestMeta{}
+	}
+	text := func(key string, limit int) string {
+		var s string
+		if json.Unmarshal(fields[key], &s) != nil {
+			return ""
+		}
+		return salvage(s, limit)
+	}
+	return guestMeta{Title: text("title", MaxTitle), Description: text("description", MaxDescription)}
+}
+
+// salvage makes text read from a guest fit the rules: it is cut to limit characters, and
+// dropped when it is still not a single line of valid text.
+func salvage(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > limit {
+		s = strings.TrimSpace(string(r[:limit]))
+	}
+	clean, err := cleanText("text", s, limit)
+	if err != nil {
+		return ""
+	}
+	return clean
 }

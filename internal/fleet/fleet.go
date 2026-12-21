@@ -468,6 +468,11 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 			return fmt.Errorf("wake %q to save it: %w", name, err)
 		}
 	}
+	// smolvm checkpoints do not keep labels, so the title and description travel inside the
+	// desktop. A failed write must not cost the person the save itself: warn and go on.
+	if werr := m.writeMeta(ctx, *mc); werr != nil {
+		m.logf(ctx, "could not write the title and description into desktop %q (%v); the copy may restore without them", name, werr)
+	}
 	m.logf(ctx, "saving desktop %q to %s", name, path)
 	err = m.RT.Checkpoint(ctx, smolvm.CheckpointOpts{Name: mc.Name, Output: path, Store: store})
 	if err != nil {
@@ -487,20 +492,27 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 }
 
 // Restore creates a desktop named name from a copy that Save wrote, and continues it where
-// it was saved. The copy does not need this computer's template. The restored desktop keeps
-// its catalog entry (OS).
+// it was saved. An empty name picks a free ID, which the returned Desktop carries. The copy
+// does not need this computer's template. The restored desktop keeps its catalog entry (OS),
+// title and description.
 func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, error) {
-	if err := ValidateNewName(name); err != nil {
-		return Desktop{}, err
+	if name != "" {
+		if err := ValidateNewName(name); err != nil {
+			return Desktop{}, err
+		}
 	}
-	machine := DesktopPrefix + name
-	existing, err := m.find(ctx, machine)
+	ms, err := m.RT.List(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if existing != nil {
+	if name == "" {
+		if name, err = freeID(ms); err != nil {
+			return Desktop{}, err
+		}
+	} else if findIn(ms, DesktopPrefix+name) != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
+	machine := DesktopPrefix + name
 	if err := m.checkCapacity(ctx, 1); err != nil {
 		return Desktop{}, err
 	}
@@ -520,9 +532,21 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
 	}
 	o, err := m.restoredOS(ctx, machine)
-	if err == nil && o.Name != image.Debian.Name {
-		// A missing label already means Debian, so Debian restores stay as they were.
-		err = m.RT.SetLabels(ctx, machine, map[string]string{LabelOS: o.Name})
+	var meta guestMeta
+	if err == nil {
+		meta = m.restoredMeta(ctx, name, machine)
+		labels := map[string]string{}
+		if o.Name != image.Debian.Name {
+			// A missing label already means Debian, so Debian restores stay as they were.
+			labels[LabelOS] = o.Name
+		}
+		if meta.Title != "" {
+			labels[LabelTitle] = meta.Title
+		}
+		if meta.Description != "" {
+			labels[LabelDescription] = meta.Description
+		}
+		err = m.RT.SetLabels(ctx, machine, labels)
 	}
 	if err != nil {
 		cleanup()
@@ -531,7 +555,7 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 	if err := m.waitDesktopReady(ctx, machine, o.WindowClass); err != nil {
 		return Desktop{}, err
 	}
-	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name, Title: meta.Title, Description: meta.Description}, nil
 }
 
 // restoredOS reads a restored desktop's catalog entry from /etc/adf-os. smolvm checkpoints do
