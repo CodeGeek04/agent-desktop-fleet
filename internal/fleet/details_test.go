@@ -267,7 +267,8 @@ func TestEditSetsAndClearsWithoutWaking(t *testing.T) {
 	if d.Name != "a" || d.State != "paused" || d.Title != "New title, v=2 \U0001F600" || d.Description != "" {
 		t.Fatalf("desktop = %+v", d)
 	}
-	want := []string{"label adf-a adf.title=New title, v=2 \U0001F600", "unlabel adf-a adf.description"}
+	// One smolvm call, so an edit cannot half apply.
+	want := []string{"relabel adf-a adf.title=New title, v=2 \U0001F600 -adf.description"}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
@@ -293,7 +294,7 @@ func TestEditLeavesAbsentFieldsAlone(t *testing.T) {
 	if d.Title != "Keep me" || d.Description != "Added" {
 		t.Fatalf("desktop = %+v", d)
 	}
-	if got := rt.Calls(); !reflect.DeepEqual(got, []string{"label adf-a adf.description=Added"}) {
+	if got := rt.Calls(); !reflect.DeepEqual(got, []string{"relabel adf-a adf.description=Added"}) {
 		t.Fatalf("calls = %q", got)
 	}
 }
@@ -352,10 +353,13 @@ func TestEditChecksTheTextBeforeLookingUpTheDesktop(t *testing.T) {
 func TestEditReportsALabelFailure(t *testing.T) {
 	rt := fleettest.New()
 	titledDesktop(rt, "a", "running", "", "")
-	rt.SetLabelsFunc = func(string, map[string]string) error { return errors.New("label store unavailable") }
+	rt.UpdateLabelsFunc = func(string, map[string]string, []string) error { return errors.New("label store unavailable") }
 	_, err := testManager(rt).Edit(ctx, "a", EditOptions{Title: ptr("x")})
 	if err == nil || !strings.Contains(err.Error(), "label store unavailable") {
 		t.Fatalf("err = %v", err)
+	}
+	if rt.Machines["adf-a"].Labels[LabelTitle] != "" {
+		t.Fatalf("labels = %v, want nothing changed", rt.Machines["adf-a"].Labels)
 	}
 }
 

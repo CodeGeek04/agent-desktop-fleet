@@ -52,7 +52,7 @@ type Runtime interface {
 	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
 	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
 	SetLabels(ctx context.Context, name string, labels map[string]string) error
-	RemoveLabels(ctx context.Context, name string, keys []string) error
+	UpdateLabels(ctx context.Context, name string, set map[string]string, remove []string) error
 	PublishPort(ctx context.Context, name string, host, guest int) error
 }
 

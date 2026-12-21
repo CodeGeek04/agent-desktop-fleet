@@ -151,10 +151,8 @@ func (m *Manager) Edit(ctx context.Context, name string, e EditOptions) (Desktop
 			labels[c.label] = c.value
 		}
 	}
-	if err := m.RT.SetLabels(ctx, mc.Name, set); err != nil {
-		return Desktop{}, fmt.Errorf("edit %q: %w", name, err)
-	}
-	if err := m.RT.RemoveLabels(ctx, mc.Name, remove); err != nil {
+	// One smolvm command for both, so a failure cannot leave the edit half made.
+	if err := m.RT.UpdateLabels(ctx, mc.Name, set, remove); err != nil {
 		return Desktop{}, fmt.Errorf("edit %q: %w", name, err)
 	}
 	mc.Labels = labels

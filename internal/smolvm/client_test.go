@@ -103,8 +103,11 @@ func TestLifecycleArgs(t *testing.T) {
 		{"set labels keeps the value verbatim", func(c *Client) error {
 			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.title": "Checkout, user=2 \u00e9\U0001F600"})
 		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=Checkout, user=2 \u00e9\U0001F600"}},
-		{"remove labels", func(c *Client) error {
-			return c.RemoveLabels(ctx, "adf-b", []string{"adf.title", "adf.description"})
+		{"update labels sets and removes in one command", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", map[string]string{"adf.title": "New, v=2"}, []string{"adf.used", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=New, v=2", "--remove-label", "adf.description", "--remove-label", "adf.used"}},
+		{"update labels only removing", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", nil, []string{"adf.title", "adf.description"})
 		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--remove-label", "adf.description", "--remove-label", "adf.title"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
@@ -227,9 +230,9 @@ func TestSetLabelsWithNoLabelsRunsNothing(t *testing.T) {
 	}
 }
 
-func TestRemoveLabelsWithNoKeysRunsNothing(t *testing.T) {
+func TestUpdateLabelsWithNothingToChangeRunsNothing(t *testing.T) {
 	f := &runner.Fake{}
-	if err := New("smolvm", f).RemoveLabels(ctx, "adf-a", nil); err != nil {
+	if err := New("smolvm", f).UpdateLabels(ctx, "adf-a", map[string]string{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.Calls) != 0 {
