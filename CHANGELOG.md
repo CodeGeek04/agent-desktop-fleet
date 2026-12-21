@@ -3,6 +3,13 @@
 Notable changes to adf, newest first. Downloads for each release are on
 [GitHub Releases](https://github.com/CodeGeek04/agent-desktop-fleet/releases).
 
+## v0.2.2 (2026-12-21)
+
+### Fixed
+
+- `adf ls` keeps its columns lined up when a desktop has no title. In v0.2.1 a row without a title
+  pushed the OS column out of line for the rows around it.
+
 ## v0.2.1 (2026-12-21)
 
 Give each desktop a title and a description for people, and let adf pick its ID.

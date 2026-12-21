@@ -142,6 +142,36 @@ func TestLsShowsTitlesLast(t *testing.T) {
 	}
 }
 
+func TestLsKeepsColumnsAlignedWithoutTitles(t *testing.T) {
+	for _, titled := range []bool{false, true} {
+		rt := fleettest.New()
+		desktop(rt, "p-101f577a", "running", nil)
+		desktop(rt, "b", "paused", map[string]string{fleet.LabelOS: "ubuntu"})
+		if titled {
+			desktop(rt, "c", "running", map[string]string{fleet.LabelTitle: "Shop"})
+		}
+		a, _ := testApp(rt)
+		out, _, err := run(t, a, "ls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		col := strings.Index(lines[0], "OS")
+		title := strings.Index(lines[0], "TITLE")
+		for _, l := range lines[1:] {
+			if strings.HasSuffix(l, " ") {
+				t.Errorf("titled=%v: line %q ends in spaces", titled, l)
+			}
+			if len(l) < col+6 || l[col-1] != ' ' || l[col] == ' ' {
+				t.Errorf("titled=%v: OS not under its header (column %d) in %q", titled, col, l)
+			}
+		}
+		if len("debian")+2 > title-col {
+			t.Errorf("titled=%v: TITLE header at %d overlaps the OS column at %d:\n%s", titled, title, col, out)
+		}
+	}
+}
+
 func TestEditChangesAndClears(t *testing.T) {
 	rt := fleettest.New()
 	desktop(rt, "a", "paused", map[string]string{fleet.LabelTitle: "Old", fleet.LabelDescription: "Old description"})
