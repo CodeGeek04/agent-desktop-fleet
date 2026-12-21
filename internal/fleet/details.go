@@ -156,9 +156,25 @@ type guestMeta struct {
 	Description string `json:"description,omitempty"`
 }
 
+// saveMeta puts a desktop's title and description inside it just before Save checkpoints it:
+// smolvm checkpoints do not keep labels. A failure here must not cost the person the save
+// itself, so it only warns. When the write fails, the old file goes, so the copy restores with
+// no title rather than with one cleared or changed since an earlier restore.
+func (m *Manager) saveMeta(ctx context.Context, name string, mc smolvm.Machine) {
+	werr := m.writeMeta(ctx, mc)
+	if werr == nil {
+		return
+	}
+	if _, rerr := m.RT.Exec(ctx, mc.Name, nil, "rm", "-f", metaFile); rerr != nil {
+		m.logf(ctx, "could not write the title and description into desktop %q (%v) or remove the old ones (%v); an older title may come back when the copy is restored", name, werr, rerr)
+		return
+	}
+	m.logf(ctx, "could not write the title and description into desktop %q (%v); the copy will restore without them", name, werr)
+}
+
 // writeMeta writes a desktop's title and description into it. The text goes in on stdin, never
 // into the shell command line. It writes an empty record too, so an older title in the file
-// cannot come back.
+// cannot come back; the file is replaced whole, so a failed write leaves the old one as it was.
 func (m *Manager) writeMeta(ctx context.Context, mc smolvm.Machine) error {
 	b, err := json.Marshal(guestMeta{Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]})
 	if err != nil {

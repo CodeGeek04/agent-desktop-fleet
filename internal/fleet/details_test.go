@@ -405,6 +405,60 @@ func TestSaveStillSavesWhenTheTitleCannotBeWritten(t *testing.T) {
 	}
 }
 
+// failMetaWrite makes the write of /etc/adf-meta.json fail, and the removal of the old file
+// fail with rmErr when it is not nil.
+func failMetaWrite(rt *fleettest.Fake, rmErr error) {
+	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
+		joined := strings.Join(argv, " ")
+		switch {
+		case strings.Contains(joined, "> /etc/adf-meta.json"):
+			return nil, errors.New("disk full")
+		case joined == "rm -f /etc/adf-meta.json":
+			return nil, rmErr
+		}
+		return nil, nil
+	}
+}
+
+func TestSaveRemovesTheOldTitleWhenTheNewOneCannotBeWritten(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "", "")
+	failMetaWrite(rt, nil)
+	m := testManager(rt)
+	var log bytes.Buffer
+	m.Log = &log
+	if err := m.Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatalf("err = %v, want the save to go ahead", err)
+	}
+	want := []string{writeMetaCall, "exec adf-a rm -f /etc/adf-meta.json", "checkpoint adf-a to /s/a.checkpoint"}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	if strings.Contains(log.String(), "older title") || !strings.Contains(log.String(), "without them") {
+		t.Fatalf("log = %q, want a warning that the copy restores without them", log.String())
+	}
+}
+
+func TestSaveWarnsWhenAnOlderTitleMayComeBack(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "", "")
+	failMetaWrite(rt, errors.New("permission denied"))
+	m := testManager(rt)
+	var log bytes.Buffer
+	m.Log = &log
+	if err := m.Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatalf("err = %v, want the save to go ahead", err)
+	}
+	if got := rt.Calls(); got[len(got)-1] != "checkpoint adf-a to /s/a.checkpoint" {
+		t.Fatalf("calls = %q, want a checkpoint", got)
+	}
+	for _, s := range []string{"disk full", "permission denied", "an older title may come back"} {
+		if !strings.Contains(log.String(), s) {
+			t.Fatalf("log = %q, want %q in it", log.String(), s)
+		}
+	}
+}
+
 // guestSays makes Exec print out for any command line that mentions path, and nothing otherwise.
 // A nil value makes that command fail.
 func guestSays(rt *fleettest.Fake, out map[string]*string) {

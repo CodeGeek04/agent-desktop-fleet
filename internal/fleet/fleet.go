@@ -468,11 +468,7 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 			return fmt.Errorf("wake %q to save it: %w", name, err)
 		}
 	}
-	// smolvm checkpoints do not keep labels, so the title and description travel inside the
-	// desktop. A failed write must not cost the person the save itself: warn and go on.
-	if werr := m.writeMeta(ctx, *mc); werr != nil {
-		m.logf(ctx, "could not write the title and description into desktop %q (%v); the copy may restore without them", name, werr)
-	}
+	m.saveMeta(ctx, name, *mc)
 	m.logf(ctx, "saving desktop %q to %s", name, path)
 	err = m.RT.Checkpoint(ctx, smolvm.CheckpointOpts{Name: mc.Name, Output: path, Store: store})
 	if err != nil {
