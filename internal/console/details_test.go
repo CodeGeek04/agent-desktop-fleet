@@ -143,3 +143,29 @@ func TestFailedCreateRecordsTheTypedName(t *testing.T) {
 		t.Fatalf("events = %+v, want a failed create_desktop for a", ev)
 	}
 }
+
+func TestUserTextIsBidiIsolated(t *testing.T) {
+	// Labels set outside adf can hold direction overrides; each piece of user text must keep
+	// them to itself, so they cannot reorder the ID or anything else beside it.
+	page, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h1 id="focus-name" dir="auto">`,
+		`<p class="desc focus-desc" id="focus-desc" dir="auto" hidden>`,
+		`<a class="name" dir="auto">`,
+		`<p class="desc" dir="auto" hidden>`,
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("index.html is missing %s", want)
+		}
+	}
+	css, err := webFS.ReadFile("web/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`\[dir="auto"\]\s*\{[^}]*unicode-bidi:\s*isolate`).Match(css) {
+		t.Error(`style.css must isolate [dir="auto"] text with unicode-bidi: isolate`)
+	}
+}

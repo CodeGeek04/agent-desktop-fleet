@@ -188,6 +188,9 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .umd .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 17px; text-decoration: none; }
 .umd .name:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* With a title, the ID sits after it, smaller: tools and URLs use it, people read the title. */
+/* Titles and descriptions take their direction from their own text and keep it to themselves,
+   so right-to-left text or a stray direction mark cannot reorder what sits beside it. */
+[dir="auto"] { unicode-bidi: isolate; }
 .id { flex: none; color: var(--faint); font: 500 13px/1.2 var(--mono); white-space: nowrap; }
 .desc { margin: 3px 0 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
 .umd .state-text { flex: none; color: var(--muted); font-weight: 500; font-size: 14px; }
