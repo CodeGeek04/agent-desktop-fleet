@@ -3,9 +3,11 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -79,18 +81,33 @@ func lifecycleCommands(a *app) []*cobra.Command {
 	}
 	initCmd.Flags().StringVar(&initOS, "os", image.Default, osFlagHelp())
 
-	var createOS string
+	var createOS, createTitle, createDescription string
 	create := &cobra.Command{
-		Use:   "create NAME...",
+		Use:   "create [NAME...]",
 		Short: "Create running desktops branched from a warm template",
-		Long:  "The first desktop of an OS builds that OS's template, which takes a few minutes; adf init --os NAME does it ahead of time.",
-		Example: `  adf create a b               # two Debian desktops with Firefox
-  adf create shop --os ubuntu  # an Ubuntu desktop with Google Chrome`,
-		Args: cobra.MinimumNArgs(1),
+		Long: `Create running desktops branched from a warm template. Each NAME is a desktop's ID: 1 to 40
+lowercase letters, digits or dashes, used by every other command. With no NAME, one desktop
+is created with an automatic ID such as d-7f3a2c1b, which is printed.
+
+--title and --description are free text for people (the console shows them); titles may
+repeat. Change them later with adf edit.
+
+The first desktop of an OS builds that OS's template, which takes a few minutes; adf init
+--os NAME does it ahead of time.`,
+		Example: `  adf create a b                         # two Debian desktops with Firefox
+  adf create shop --os ubuntu            # an Ubuntu desktop with Google Chrome
+  adf create --title "Checkout, user 2"  # one desktop with an automatic ID`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o, err := fleet.LookupOS(createOS)
 			if err != nil {
 				return err
+			}
+			opts, err := fleet.CreateOptions{OS: o.Name, Title: createTitle, Description: createDescription}.Validate()
+			if err != nil {
+				return err
+			}
+			if len(args) == 0 {
+				args = []string{""} // one desktop with an automatic ID
 			}
 			if err := a.setup(); err != nil {
 				return err
@@ -98,9 +115,12 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			ensured := false
 			for _, name := range args {
 				start := time.Now()
-				err := a.record(name, "create_desktop", o.Name, func() error {
-					if err := fleet.ValidateNewName(name); err != nil {
-						return err
+				id := name
+				err := a.recordTo(&id, "create_desktop", o.Name, func() error {
+					if name != "" {
+						if err := fleet.ValidateNewName(name); err != nil {
+							return err
+						}
 					}
 					if !ensured {
 						if err := a.fleet.EnsureTemplate(cmd.Context(), o.Name); err != nil {
@@ -108,18 +128,24 @@ func lifecycleCommands(a *app) []*cobra.Command {
 						}
 						ensured = true
 					}
-					_, err := a.fleet.CreateDesktop(cmd.Context(), fleet.CreateOptions{Name: name, OS: o.Name})
+					opts.Name = name
+					d, err := a.fleet.CreateDesktop(cmd.Context(), opts)
+					if err == nil {
+						id = d.Name
+					}
 					return err
 				})
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s) in %s\n", name, o.Name, time.Since(start).Round(10*time.Millisecond))
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s) in %s%s\n", id, o.Name, time.Since(start).Round(10*time.Millisecond), titled(opts.Title))
 			}
 			return nil
 		},
 	}
 	create.Flags().StringVar(&createOS, "os", image.Default, osFlagHelp())
+	create.Flags().StringVar(&createTitle, "title", "", fmt.Sprintf("what the desktops are for, shown in the console (one line, at most %d characters)", fleet.MaxTitle))
+	create.Flags().StringVar(&createDescription, "description", "", fmt.Sprintf("more detail for people (one line, at most %d characters)", fleet.MaxDescription))
 
 	ls := &cobra.Command{
 		Use:   "ls",
@@ -134,13 +160,64 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "NAME\tSTATE\tOS")
+			fmt.Fprintln(w, "NAME\tSTATE\tOS\tTITLE")
 			for _, d := range ds {
-				fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.State, d.OS)
+				// The title goes last: it may hold spaces, and the columns before it keep their place.
+				fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%s\t%s\t%s\t%s", d.Name, d.State, d.OS, cell(d.Title, 40)), "\t"))
 			}
 			return w.Flush()
 		},
 	}
+
+	var editTitle, editDescription string
+	edit := &cobra.Command{
+		Use:   "edit NAME",
+		Short: "Change or remove a desktop's title and description",
+		Long: `Change or remove a desktop's title and description, which the console shows. It works in
+any state and does not wake a paused or stopped desktop. An empty value removes it; a flag
+left out keeps what the desktop has. The desktop's ID (NAME) never changes.`,
+		Example: `  adf edit shop --title "Checkout, user 2"
+  adf edit shop --description ""   # remove the description`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			var e fleet.EditOptions
+			if cmd.Flags().Changed("title") {
+				e.Title = &editTitle
+			}
+			if cmd.Flags().Changed("description") {
+				e.Description = &editDescription
+			}
+			// Check the text before touching smolvm, as the fleet does.
+			if e.Title == nil && e.Description == nil {
+				return fmt.Errorf("%w (pass --title, --description or both)", fleet.ErrNoChange)
+			}
+			if e.Title != nil {
+				if _, err := fleet.CleanTitle(*e.Title); err != nil {
+					return err
+				}
+			}
+			if e.Description != nil {
+				if _, err := fleet.CleanDescription(*e.Description); err != nil {
+					return err
+				}
+			}
+			if err := a.setup(); err != nil {
+				return err
+			}
+			var d fleet.Desktop
+			if err := a.record(name, "edit_desktop", e.Summary(), func() (err error) {
+				d, err = a.fleet.Edit(cmd.Context(), name, e)
+				return err
+			}); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "edited %s: %s\n", d.Name, detailsText(d))
+			return nil
+		},
+	}
+	edit.Flags().StringVar(&editTitle, "title", "", fmt.Sprintf("new title (one line, at most %d characters); empty removes it", fleet.MaxTitle))
+	edit.Flags().StringVar(&editDescription, "description", "", fmt.Sprintf("new description (one line, at most %d characters); empty removes it", fleet.MaxDescription))
 
 	stop := &cobra.Command{
 		Use:   "stop NAME...",
@@ -301,7 +378,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 
-	return []*cobra.Command{doctor, initCmd, status, osCmd, create, ls, start, pause, stop, rm}
+	return []*cobra.Command{doctor, initCmd, status, osCmd, create, ls, edit, start, pause, stop, rm}
 }
 
 // osFlagHelp is the help text of every --os flag.
@@ -315,4 +392,39 @@ func templateState(readErr error, state string) string {
 		return "unknown"
 	}
 	return state
+}
+
+// titled is `, titled "T"` for a desktop with a title, and nothing without one.
+func titled(title string) string {
+	if title == "" {
+		return ""
+	}
+	return fmt.Sprintf(", titled %q", title)
+}
+
+// detailsText describes a desktop's title and description, such as `title "Shop", no description`.
+func detailsText(d fleet.Desktop) string {
+	title, description := "no title", "no description"
+	if d.Title != "" {
+		title = "title " + strconv.Quote(d.Title)
+	}
+	if d.Description != "" {
+		description = "description " + strconv.Quote(d.Description)
+	}
+	return title + ", " + description
+}
+
+// cell fits free text into a table cell: control characters, which smolvm labels set by hand
+// could hold, become spaces, and text longer than limit characters is cut with "...".
+func cell(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > limit {
+		s = strings.TrimSpace(string(r[:limit-3])) + "..."
+	}
+	return s
 }

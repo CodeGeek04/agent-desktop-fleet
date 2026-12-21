@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,10 @@ directory (on the same filesystem as DIR) instead of a file.`,
 	restore := &cobra.Command{
 		Use:   "restore FILE",
 		Short: "Create a desktop from a saved copy and continue it where it was saved",
+		Long: `Create a desktop from a saved copy and continue it where it was saved, with its OS, title
+and description. The new desktop's ID is --name if given, otherwise the file name without
+` + checkpointExt + `; when that is not a valid ID or a desktop already has it (a second copy), adf
+picks an ID such as d-7f3a2c1b and prints it.`,
 		Example: `  adf restore shop.checkpoint               # creates desktop "shop"
   adf restore shop.checkpoint --name shop-2  # a second desktop from the same copy`,
 		Args: cobra.ExactArgs(1),
@@ -98,28 +103,53 @@ directory (on the same filesystem as DIR) instead of a file.`,
 				return err
 			}
 			name := as
-			if name == "" {
-				name = nameFromCheckpoint(path)
+			if name != "" {
 				if err := fleet.ValidateNewName(name); err != nil {
-					return fmt.Errorf("%w; pass --name to choose the desktop's name", err)
+					return err
 				}
 			}
 			if err := a.setup(); err != nil {
 				return err
 			}
+			if name == "" {
+				if name, err = a.freeFileName(cmd.Context(), nameFromCheckpoint(path)); err != nil {
+					return err
+				}
+			}
 			begin := time.Now()
 			var d fleet.Desktop
-			if err := a.record(name, "restore_desktop", path, func() (err error) {
+			if err := a.recordTo(&name, "restore_desktop", path, func() (err error) {
 				d, err = a.fleet.Restore(cmd.Context(), path, name)
+				if err == nil {
+					name = d.Name
+				}
 				return err
 			}); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "restored %s (%s) from %s in %s\n", name, d.OS, path, time.Since(begin).Round(10*time.Millisecond))
+			fmt.Fprintf(cmd.OutOrStdout(), "restored %s (%s) from %s in %s%s\n", name, d.OS, path, time.Since(begin).Round(10*time.Millisecond), titled(d.Title))
 			return nil
 		},
 	}
-	restore.Flags().StringVar(&as, "name", "", "name of the new desktop (default: the file name without "+checkpointExt+")")
+	restore.Flags().StringVar(&as, "name", "", "ID of the new desktop (default: the file name without "+checkpointExt+", or an automatic ID when that is taken or not a valid ID)")
 
 	return []*cobra.Command{save, restore}
+}
+
+// freeFileName returns name when it is a valid ID that no desktop has, and "" (an automatic ID)
+// otherwise.
+func (a *app) freeFileName(ctx context.Context, name string) (string, error) {
+	if fleet.ValidateNewName(name) != nil {
+		return "", nil
+	}
+	ds, err := a.fleet.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range ds {
+		if d.Name == name {
+			return "", nil
+		}
+	}
+	return name, nil
 }
