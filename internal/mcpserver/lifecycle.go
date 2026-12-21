@@ -151,7 +151,7 @@ func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in 
 	if err := t.ensureTemplate(ctx, o.Name); err != nil {
 		return nil, nil, err
 	}
-	d, err := t.fleet.CreateDesktop(ctx, in.Name, o.Name)
+	d, err := t.fleet.CreateDesktop(ctx, fleet.CreateOptions{Name: in.Name, OS: o.Name})
 	if err != nil {
 		return nil, nil, err
 	}

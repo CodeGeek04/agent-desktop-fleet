@@ -108,7 +108,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 						}
 						ensured = true
 					}
-					_, err := a.fleet.CreateDesktop(cmd.Context(), name, o.Name)
+					_, err := a.fleet.CreateDesktop(cmd.Context(), fleet.CreateOptions{Name: name, OS: o.Name})
 					return err
 				})
 				if err != nil {

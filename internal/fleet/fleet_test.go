@@ -218,7 +218,7 @@ func TestEnsureTemplateNeedsRoomToStartAStoppedTemplate(t *testing.T) {
 	if err := m.EnsureTemplate(ctx, "ubuntu"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "u", "ubuntu"); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "u", OS: "ubuntu"}); err != nil {
 		t.Fatalf("with the template running, room for one desktop is enough: %v", err)
 	}
 }
@@ -274,7 +274,7 @@ func TestWarmTemplateTimesOut(t *testing.T) {
 func TestCreateDesktopBranchesFromTemplate(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
-	d, err := testManager(rt).CreateDesktop(ctx, "a", "")
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,13 +291,13 @@ func TestCreateDesktopRejectsBadAndDuplicateNames(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
 	m := testManager(rt)
-	if _, err := m.CreateDesktop(ctx, "Bad_Name", ""); err == nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "Bad_Name"}); err == nil {
 		t.Fatal("expected invalid name error")
 	}
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a", ""); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v, want already exists", err)
 	}
 }
@@ -375,7 +375,7 @@ func TestConcurrentCreatesStartTemplateOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := m.CreateDesktop(ctx, fmt.Sprintf("d%d", i), ""); err != nil {
+			if _, err := m.CreateDesktop(ctx, CreateOptions{Name: fmt.Sprintf("d%d", i)}); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -436,10 +436,10 @@ func TestErrorsAreTyped(t *testing.T) {
 	if err := m.Delete(ctx, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Delete: %v", err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "a", ""); !errors.Is(err, ErrExists) {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); !errors.Is(err, ErrExists) {
 		t.Errorf("duplicate CreateDesktop: %v", err)
 	}
 }
@@ -546,7 +546,7 @@ func TestCreateRefusedWhenMemoryIsLow(t *testing.T) {
 	m.Host = func() (host.Stats, error) {
 		return host.Stats{TotalMemBytes: 8 << 30, AvailableMemBytes: 2200 << 20}, nil
 	}
-	_, err := m.CreateDesktop(ctx, "a", "")
+	_, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"})
 	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "delete") {
 		t.Fatalf("err = %v, want ErrNoCapacity with advice", err)
 	}
@@ -563,7 +563,7 @@ func TestCreateRefusedAtMaxRunning(t *testing.T) {
 	rt.Machines["adf-a"] = desktopMachine("a", "running", time.Now())
 	m := testManager(rt)
 	m.Limits.MaxRunning = 1
-	if _, err := m.CreateDesktop(ctx, "b", ""); !errors.Is(err, ErrNoCapacity) {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "b"}); !errors.Is(err, ErrNoCapacity) {
 		t.Fatalf("err = %v, want ErrNoCapacity", err)
 	}
 }
@@ -1207,7 +1207,7 @@ func TestEnsureTemplateSkipsFinalStepsWhenAnotherProcessFinished(t *testing.T) {
 func TestCreateUbuntuDesktop(t *testing.T) {
 	rt := fleettest.New()
 	ubuntuTemplate(rt, "running")
-	d, err := testManager(rt).CreateDesktop(ctx, "u", "ubuntu")
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "u", OS: "ubuntu"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1226,7 +1226,7 @@ func TestCreateUbuntuDesktop(t *testing.T) {
 func TestCreateRejectsUnknownOS(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
-	_, err := testManager(rt).CreateDesktop(ctx, "a", "windows")
+	_, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", OS: "windows"})
 	if !errors.Is(err, ErrUnknownOS) {
 		t.Fatalf("err = %v, want ErrUnknownOS", err)
 	}
@@ -1243,7 +1243,7 @@ func TestCreateNeedsRoomForAStoppedTemplate(t *testing.T) {
 	m.Host = func() (host.Stats, error) {
 		return host.Stats{TotalMemBytes: 8 << 30, AvailableMemBytes: m.Limits.ReserveBytes + m.Limits.DesktopBytes*3/2}, nil
 	}
-	_, err := m.CreateDesktop(ctx, "u", "ubuntu")
+	_, err := m.CreateDesktop(ctx, CreateOptions{Name: "u", OS: "ubuntu"})
 	if !errors.Is(err, ErrNoCapacity) || !strings.Contains(err.Error(), "template") {
 		t.Fatalf("err = %v, want ErrNoCapacity that mentions the template", err)
 	}
@@ -1253,7 +1253,7 @@ func TestCreateNeedsRoomForAStoppedTemplate(t *testing.T) {
 		}
 	}
 	ubuntuTemplate(rt, "running")
-	if _, err := m.CreateDesktop(ctx, "u", "ubuntu"); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "u", OS: "ubuntu"}); err != nil {
 		t.Fatalf("with the template running, room for one desktop is enough: %v", err)
 	}
 }
@@ -1504,7 +1504,7 @@ func TestCreateDesktopCarriesOnWhenAnotherProcessStartedTheTemplate(t *testing.T
 		rt.Machines[name].State, rt.Machines[name].Branchable = "running", true
 		return errors.New("machine is already running")
 	}
-	d, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu")
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", OS: "ubuntu"})
 	if err != nil || d.OS != "ubuntu" {
 		t.Fatalf("desktop = %+v, err = %v", d, err)
 	}
@@ -1514,7 +1514,7 @@ func TestCreateDesktopFailsWhenTheTemplateDoesNotStart(t *testing.T) {
 	rt := fleettest.New()
 	ubuntuTemplate(rt, "stopped")
 	rt.StartFunc = func(string, bool) error { return errors.New("boom") }
-	if _, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu"); err == nil || !strings.Contains(err.Error(), "start template") {
+	if _, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", OS: "ubuntu"}); err == nil || !strings.Contains(err.Error(), "start template") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -1531,7 +1531,7 @@ func TestCreateDesktopWarmsAgainWhenTheTemplateStoppedMeanwhile(t *testing.T) {
 		}
 		return nil
 	}
-	d, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu")
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", OS: "ubuntu"})
 	if err != nil || d.OS != "ubuntu" {
 		t.Fatalf("desktop = %+v, err = %v", d, err)
 	}
@@ -1553,7 +1553,7 @@ func TestCreateDesktopDoesNotRetryWhenTheTemplateIsStillRunning(t *testing.T) {
 	rt := fleettest.New()
 	ubuntuTemplate(rt, "running")
 	rt.BranchFunc = func(smolvm.BranchOpts) error { return errors.New("disk full") }
-	if _, err := testManager(rt).CreateDesktop(ctx, "a", "ubuntu"); err == nil || !strings.Contains(err.Error(), "disk full") {
+	if _, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", OS: "ubuntu"}); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("err = %v", err)
 	}
 	n := 0
@@ -1578,7 +1578,7 @@ func TestEnableBrowserControlRestoresTheNormalBrowserWhenTheScriptFails(t *testi
 	}
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.EnableBrowserControl(ctx, "a"); err == nil || !strings.Contains(err.Error(), "browser control") {
@@ -1606,7 +1606,7 @@ func TestEnableBrowserControlReportsAFailedRestoreToo(t *testing.T) {
 	}
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := m.EnableBrowserControl(ctx, "a")
@@ -1630,7 +1630,7 @@ func TestEnableBrowserControlRetriesPublishOnceWithAFreshPort(t *testing.T) {
 	m := testManager(rt)
 	next := 49152
 	m.FreePort = func() (int, error) { next++; return next, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	port, err := m.EnableBrowserControl(ctx, "a")
@@ -1646,7 +1646,7 @@ func TestEnableBrowserControlConcurrentCallsShareOnePort(t *testing.T) {
 	var mu sync.Mutex
 	next := 49152
 	m.FreePort = func() (int, error) { mu.Lock(); defer mu.Unlock(); next++; return next, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -1674,7 +1674,7 @@ func TestEnableBrowserControlRestartsFirefoxAndPublishesAPort(t *testing.T) {
 	warmTemplate(rt)
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	port, err := m.EnableBrowserControl(ctx, "a")
@@ -1706,7 +1706,7 @@ func TestEnableBrowserControlTwiceKeepsThePort(t *testing.T) {
 	m := testManager(rt)
 	next := 49152
 	m.FreePort = func() (int, error) { next++; return next, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	first, err := m.EnableBrowserControl(ctx, "a")
@@ -1733,7 +1733,7 @@ func TestEnableBrowserControlNeedsARunningDesktop(t *testing.T) {
 	rt := fleettest.New()
 	warmTemplate(rt)
 	m := testManager(rt)
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	rt.Machines["adf-a"].State = "stopped"
@@ -1759,7 +1759,7 @@ func TestEnableBrowserControlDifferentDesktopsDoNotWaitForEachOther(t *testing.T
 	next.Store(49152)
 	m.FreePort = func() (int, error) { return int(next.Add(1)), nil }
 	for _, n := range []string{"a", "b"} {
-		if _, err := m.CreateDesktop(ctx, n, ""); err != nil {
+		if _, err := m.CreateDesktop(ctx, CreateOptions{Name: n}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1792,7 +1792,7 @@ func TestEnableBrowserControlGiveUpWaitingWhenTheCallerCancels(t *testing.T) {
 	}
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	go func() { _, _ = m.EnableBrowserControl(ctx, "a") }()
@@ -1834,7 +1834,7 @@ func TestEnableBrowserControlRestoreOutlivesACancelledCaller(t *testing.T) {
 	}
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := m.EnableBrowserControl(cctx, "a")
@@ -1857,7 +1857,7 @@ func TestEnableBrowserControlPublishFailsTwice(t *testing.T) {
 	var next atomic.Int64
 	next.Store(49152)
 	m.FreePort = func() (int, error) { return int(next.Add(1)), nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := m.EnableBrowserControl(ctx, "a")
@@ -1880,7 +1880,7 @@ func TestEnableBrowserControlDoesNotRetryAfterCancel(t *testing.T) {
 	rt.PublishFunc = func(string, int, int) error { cancel(); return context.Canceled }
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 49152, nil }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.EnableBrowserControl(cctx, "a"); err == nil {
@@ -1896,7 +1896,7 @@ func TestEnableBrowserControlFreePortFailureRestores(t *testing.T) {
 	warmTemplate(rt)
 	m := testManager(rt)
 	m.FreePort = func() (int, error) { return 0, errors.New("no ports") }
-	if _, err := m.CreateDesktop(ctx, "a", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, CreateOptions{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.EnableBrowserControl(ctx, "a"); err == nil || !strings.Contains(err.Error(), "browser control") {
@@ -1912,7 +1912,7 @@ func TestEnableBrowserControlSkipsPortsAnyMachineAlreadyPublishes(t *testing.T) 
 	warmTemplate(rt)
 	m := testManager(rt)
 	for _, n := range []string{"a", "b"} {
-		if _, err := m.CreateDesktop(ctx, n, ""); err != nil {
+		if _, err := m.CreateDesktop(ctx, CreateOptions{Name: n}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -47,7 +47,7 @@ func TestFleetEndToEnd(t *testing.T) {
 	for _, n := range names {
 		_ = m.Delete(ctx, n) // leftovers from an earlier failed run
 		start := time.Now()
-		if _, err := m.CreateDesktop(ctx, n, ""); err != nil {
+		if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: n}); err != nil {
 			t.Fatal(err)
 		}
 		t.Logf("created %s in %s", n, time.Since(start))
@@ -114,7 +114,7 @@ func TestPauseSaveAndRestore(t *testing.T) {
 		_ = m.Delete(ctx, n)
 		t.Cleanup(func() { _ = m.Delete(context.Background(), n) })
 	}
-	if _, err := m.CreateDesktop(ctx, "it-save", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: "it-save"}); err != nil {
 		t.Fatal(err)
 	}
 	// /dev/shm lives in memory only, so the marker comes back only if memory does.

@@ -33,14 +33,14 @@ func TestUbuntuDesktop(t *testing.T) {
 	}
 	t.Logf("ubuntu template ready in %s", time.Since(begin))
 	begin = time.Now()
-	if _, err := m.CreateDesktop(ctx, "it-u", "ubuntu"); err != nil {
+	if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: "it-u", OS: "ubuntu"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("created ubuntu desktop in %s", time.Since(begin))
 	if err := m.EnsureTemplate(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateDesktop(ctx, "it-d", ""); err != nil {
+	if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: "it-d"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -127,7 +127,7 @@ func TestUbuntuDesktop(t *testing.T) {
 	}
 
 	// An idle Ubuntu template stops; its desktops keep running; the next create starts it again.
-	if _, err := m.CreateDesktop(ctx, "it-u2", "ubuntu"); err != nil {
+	if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: "it-u2", OS: "ubuntu"}); err != nil {
 		t.Fatal(err)
 	}
 	stopped, err := m.StopIdleTemplates(ctx, time.Minute, time.Now().Add(time.Hour))
@@ -154,7 +154,7 @@ func TestUbuntuDesktop(t *testing.T) {
 		t.Fatalf("screenshot after pause/start and stop/start with the template stopped: %v", err)
 	}
 	begin = time.Now()
-	if _, err := m.CreateDesktop(ctx, "it-u3", "ubuntu"); err != nil {
+	if _, err := m.CreateDesktop(ctx, fleet.CreateOptions{Name: "it-u3", OS: "ubuntu"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("created an ubuntu desktop from a stopped template in %s", time.Since(begin))

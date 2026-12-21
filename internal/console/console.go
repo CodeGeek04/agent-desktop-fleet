@@ -294,7 +294,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	err = s.fleet.EnsureTemplate(r.Context(), o.Name)
 	if err == nil {
-		_, err = s.fleet.CreateDesktop(r.Context(), body.Name, o.Name)
+		_, err = s.fleet.CreateDesktop(r.Context(), fleet.CreateOptions{Name: body.Name, OS: o.Name})
 	}
 	s.record(body.Name, "create_desktop", o.Name, start, err)
 	if err != nil {

@@ -2,8 +2,13 @@ package fleet
 
 import (
 	"errors"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 func TestCleanTitleTrimsAndAcceptsFreeText(t *testing.T) {
@@ -51,5 +56,140 @@ func TestCleanDescriptionAllowsMore(t *testing.T) {
 	}
 	if _, err := CleanDescription("a\tb"); !errors.Is(err, ErrInvalidText) {
 		t.Fatalf("err = %v, want ErrInvalidText for a tab", err)
+	}
+}
+
+// fixedIDs makes newID return ids in turn, then the last one forever.
+func fixedIDs(t *testing.T, ids ...string) {
+	t.Helper()
+	prev := newID
+	t.Cleanup(func() { newID = prev })
+	i := 0
+	newID = func() string {
+		id := ids[min(i, len(ids)-1)]
+		i++
+		return id
+	}
+}
+
+func TestCreateDesktopWithoutANamePicksAnID(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^d-[0-9a-f]{8}$`).MatchString(d.Name) || d.Machine != DesktopPrefix+d.Name {
+		t.Fatalf("desktop = %+v, want an ID like d-7f3a2c1b", d)
+	}
+	if _, ok := rt.Machines[d.Machine]; !ok {
+		t.Fatalf("machine %s was not created", d.Machine)
+	}
+	if err := ValidateNewName(d.Name); err != nil {
+		t.Fatalf("the picked ID is not a valid name: %v", err)
+	}
+}
+
+func TestCreateDesktopRetriesATakenID(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	desktopIn(rt, "d-00000000", "running")
+	fixedIDs(t, "d-00000000", "d-00000001")
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{})
+	if err != nil || d.Name != "d-00000001" {
+		t.Fatalf("desktop = %+v, err = %v; want d-00000001", d, err)
+	}
+}
+
+func TestCreateDesktopGivesUpWhenNoIDIsFree(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	desktopIn(rt, "d-00000000", "running")
+	fixedIDs(t, "d-00000000")
+	_, err := testManager(rt).CreateDesktop(ctx, CreateOptions{})
+	if err == nil || !strings.Contains(err.Error(), "free desktop ID") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, c := range rt.Calls() {
+		if strings.HasPrefix(c, "branch ") {
+			t.Fatalf("branched although no ID was free: %q", rt.Calls())
+		}
+	}
+}
+
+func TestCreateDesktopLabelsTheTitleAndDescription(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	d, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", Title: "  Checkout test, user=2  ", Description: "Pays with the test card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Title != "Checkout test, user=2" || d.Description != "Pays with the test card" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	got := rt.Calls()
+	want := "branch adf-template->adf-a adf.description=Pays with the test card,adf.os=debian,adf.role=desktop,adf.title=Checkout test, user=2"
+	if last := got[len(got)-1]; last != want {
+		t.Fatalf("last call = %q, want %q", last, want)
+	}
+	ds, err := testManager(rt).List(ctx)
+	if err != nil || len(ds) != 1 || ds[0].Title != d.Title || ds[0].Description != d.Description {
+		t.Fatalf("list = %+v, %v", ds, err)
+	}
+}
+
+func TestCreateDesktopWithoutATitleAddsNoLabels(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	if _, err := testManager(rt).CreateDesktop(ctx, CreateOptions{Name: "a", Title: "   "}); err != nil {
+		t.Fatal(err)
+	}
+	labels := rt.Machines["adf-a"].Labels
+	if _, ok := labels[LabelTitle]; ok {
+		t.Fatalf("labels = %v, want no title", labels)
+	}
+	if _, ok := labels[LabelDescription]; ok {
+		t.Fatalf("labels = %v, want no description", labels)
+	}
+}
+
+func TestCreateDesktopChecksTextBeforeAnyWork(t *testing.T) {
+	for _, o := range []CreateOptions{
+		{Name: "a", Title: "two\nlines", OS: "ubuntu"},
+		{Name: "a", Description: strings.Repeat("x", MaxDescription+1), OS: "ubuntu"},
+		{Name: "Bad", Title: "fine", OS: "ubuntu"},
+	} {
+		rt := fleettest.New() // no template: any work would show in the calls
+		_, err := testManager(rt).CreateDesktop(ctx, o)
+		if !errors.Is(err, ErrInvalidText) && !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CreateDesktop(%+v) err = %v", o, err)
+		}
+		if calls := rt.Calls(); len(calls) != 0 {
+			t.Errorf("CreateDesktop(%+v) ran %q, want nothing", o, calls)
+		}
+	}
+}
+
+func TestCreateOptionsValidate(t *testing.T) {
+	o, err := CreateOptions{Title: " t ", Description: " d ", OS: "ubuntu"}.Validate()
+	if err != nil || o != (CreateOptions{Title: "t", Description: "d", OS: "ubuntu"}) {
+		t.Fatalf("Validate = %+v, %v", o, err)
+	}
+	if _, err := (CreateOptions{Name: "template-x"}).Validate(); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("err = %v, want ErrInvalidName", err)
+	}
+}
+
+func TestListReadsTitleAndDescriptionLabels(t *testing.T) {
+	rt := fleettest.New()
+	rt.Machines["adf-a"] = &smolvm.Machine{Name: "adf-a", State: "paused", Labels: map[string]string{
+		LabelRole: RoleDesktop, LabelTitle: "Shop", LabelDescription: "Buys a backpack"}}
+	ds, err := testManager(rt).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Desktop{{Name: "a", Machine: "adf-a", State: "paused", OS: "debian", Title: "Shop", Description: "Buys a backpack"}}
+	if !reflect.DeepEqual(ds, want) {
+		t.Fatalf("list = %+v, want %+v", ds, want)
 	}
 }

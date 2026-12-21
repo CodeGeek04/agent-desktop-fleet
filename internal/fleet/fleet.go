@@ -3,6 +3,8 @@ package fleet
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -177,7 +179,7 @@ func findIn(ms []smolvm.Machine, name string) *smolvm.Machine {
 
 // Desktop is one agent desktop.
 type Desktop struct {
-	Name    string // user-facing name, such as "a"
+	Name    string // the desktop's ID, such as "a" or "d-7f3a2c1b": unique, fixed, used by every tool
 	Machine string // runtime machine name, such as "adf-a"
 	State   string // runtime state, such as "running" or "stopped"
 	OS      string // catalog entry, such as "debian" or "ubuntu"
@@ -185,6 +187,8 @@ type Desktop struct {
 	// (guest port image.BrowserPort), or 0. The browser listens on it only after
 	// EnableBrowserControl has run since the desktop last started.
 	BrowserPort int
+	Title       string // free text for people, such as "Checkout test, user 2"; may repeat; empty means none
+	Description string // longer free text; empty means none
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -199,24 +203,58 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// CreateDesktop branches a new running desktop from the warm template of a catalog entry
-// (osName; empty means image.Default).
-func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Desktop, error) {
-	if err := ValidateNewName(name); err != nil {
-		return Desktop{}, err
+// CreateOptions describes a new desktop. Every field is optional.
+type CreateOptions struct {
+	Name        string // the desktop's ID; empty picks "d-" and 8 random hex characters
+	OS          string // catalog entry; empty means image.Default
+	Title       string // see CleanTitle
+	Description string // see CleanDescription
+}
+
+// Validate checks the name (when one is given), title and description, and returns the options
+// with the text trimmed. Front ends call it before any slow template work; CreateDesktop calls it
+// as well. It leaves OS alone: LookupOS checks that.
+func (o CreateOptions) Validate() (CreateOptions, error) {
+	if o.Name != "" {
+		if err := ValidateNewName(o.Name); err != nil {
+			return o, err
+		}
 	}
-	o, err := LookupOS(osName)
+	var err error
+	if o.Title, err = CleanTitle(o.Title); err != nil {
+		return o, err
+	}
+	if o.Description, err = CleanDescription(o.Description); err != nil {
+		return o, err
+	}
+	return o, nil
+}
+
+// CreateDesktop branches a new running desktop from the warm template of a catalog entry.
+// Without a name it picks a free ID, which the returned Desktop carries.
+func (m *Manager) CreateDesktop(ctx context.Context, opts CreateOptions) (Desktop, error) {
+	opts, err := opts.Validate()
 	if err != nil {
 		return Desktop{}, err
 	}
-	machine, template := DesktopPrefix+name, TemplateFor(o.Name)
+	o, err := LookupOS(opts.OS)
+	if err != nil {
+		return Desktop{}, err
+	}
+	template := TemplateFor(o.Name)
 	ms, err := m.RT.List(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if findIn(ms, machine) != nil {
+	name := opts.Name
+	if name == "" {
+		if name, err = freeID(ms); err != nil {
+			return Desktop{}, err
+		}
+	} else if findIn(ms, DesktopPrefix+name) != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
+	machine := DesktopPrefix + name
 	need := 1
 	if t := findIn(ms, template); t != nil && t.State != "running" {
 		need = 2 // the template starts as well; a missing one gets WarmTemplate's advice
@@ -227,9 +265,14 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err := m.WarmTemplate(ctx, o.Name); err != nil {
 		return Desktop{}, err
 	}
-	branch := smolvm.BranchOpts{
-		From: template, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name},
+	labels := map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name}
+	if opts.Title != "" {
+		labels[LabelTitle] = opts.Title
 	}
+	if opts.Description != "" {
+		labels[LabelDescription] = opts.Description
+	}
+	branch := smolvm.BranchOpts{From: template, Name: machine, Labels: labels}
 	err = m.RT.Branch(ctx, branch)
 	if err != nil {
 		// Another process's idle loop may have stopped the template just after WarmTemplate.
@@ -243,7 +286,25 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}
-	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name, Title: opts.Title, Description: opts.Description}, nil
+}
+
+// newID returns a candidate desktop ID: "d-" and 8 random lowercase hex characters. Tests replace it.
+var newID = func() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // never fails on supported platforms
+	return "d-" + hex.EncodeToString(b[:])
+}
+
+// freeID picks an ID that no machine in ms has. A clash is very unlikely, but each one gets a
+// fresh try.
+func freeID(ms []smolvm.Machine) (string, error) {
+	for range 8 {
+		if id := newID(); findIn(ms, DesktopPrefix+id) == nil {
+			return id, nil
+		}
+	}
+	return "", errors.New("could not find a free desktop ID; try again, or give the desktop a name")
 }
 
 // List returns all desktops sorted by name.
@@ -258,7 +319,7 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 			continue
 		}
 		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
-			BrowserPort: browserPort(mc)})
+			BrowserPort: browserPort(mc), Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
