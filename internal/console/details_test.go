@@ -130,3 +130,16 @@ func TestEditDesktopErrors(t *testing.T) {
 		t.Fatal("a refused edit changed the title")
 	}
 }
+
+func TestFailedCreateRecordsTheTypedName(t *testing.T) {
+	rt := newRuntime()
+	rec := &memRecorder{}
+	_, ts := newServer(t, rt, Options{Recorder: rec})
+	if res := do(t, ts, "POST", "/api/desktops", `{"name":"a","title":"Shop"}`, true); res.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", res.StatusCode)
+	}
+	ev := rec.all()
+	if len(ev) != 1 || ev[0].Desktop != "a" || ev[0].Action != "create_desktop" || ev[0].OK {
+		t.Fatalf("events = %+v, want a failed create_desktop for a", ev)
+	}
+}

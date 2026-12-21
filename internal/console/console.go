@@ -305,10 +305,14 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	opts.OS = o.Name
 	start := time.Now()
-	d := fleet.Desktop{Name: body.Name}
+	// A failed create is logged under the name that was asked for; a made one under its ID.
+	d := fleet.Desktop{Name: opts.Name}
 	err = s.fleet.EnsureTemplate(r.Context(), o.Name)
 	if err == nil {
-		d, err = s.fleet.CreateDesktop(r.Context(), opts)
+		var made fleet.Desktop
+		if made, err = s.fleet.CreateDesktop(r.Context(), opts); err == nil {
+			d = made
+		}
 	}
 	s.record(d.Name, "create_desktop", o.Name, start, err)
 	if err != nil {
