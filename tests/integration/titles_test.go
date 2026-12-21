@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
@@ -93,6 +95,20 @@ func TestTitlesSurviveSaveAndRestore(t *testing.T) {
 	}
 	if out, err := m.Exec(ctx, restored.Name, "sh", "-c", "ls /tmp/adf-pwned /tmp/adf-pwned2 2>/dev/null || true"); err != nil || len(out) != 0 {
 		t.Fatalf("the description ran as a command: %q, %v", out, err)
+	}
+
+	// The longest text allowed: smolvm counts a label value's characters, not its bytes, so 80
+	// emoji (320 bytes) and 255 characters of mixed text (over 500 bytes) both fit.
+	longTitle := strings.Repeat("\U0001F600", fleet.MaxTitle)
+	longDescription := strings.Repeat("\u00e9", 200) + strings.Repeat("a", fleet.MaxDescription-201) + "\U0001F600"
+	if n := utf8.RuneCountInString(longDescription); n != fleet.MaxDescription {
+		t.Fatalf("the long description has %d characters, want %d", n, fleet.MaxDescription)
+	}
+	if _, err := m.Edit(ctx, restored.Name, fleet.EditOptions{Title: &longTitle, Description: &longDescription}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(restored.Name); got.Title != longTitle || got.Description != longDescription {
+		t.Fatalf("after the longest edit: title %q, description %q", got.Title, got.Description)
 	}
 
 	// Clearing both removes both labels in one smolvm call.
