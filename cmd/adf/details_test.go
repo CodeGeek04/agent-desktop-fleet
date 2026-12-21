@@ -64,6 +64,19 @@ func TestCreateWithoutNamesMakesOneDesktopWithAnID(t *testing.T) {
 	}
 }
 
+func TestFailedCreateRecordsTheNameAskedFor(t *testing.T) {
+	rt := fleettest.New()
+	warm(rt)
+	desktop(rt, "a", "running", nil)
+	a, ev := testApp(rt)
+	if _, _, err := run(t, a, "create", "a"); !errors.Is(err, fleet.ErrExists) {
+		t.Fatalf("err = %v, want ErrExists", err)
+	}
+	if len(ev.list) != 1 || ev.list[0].Desktop != "a" || ev.list[0].OK {
+		t.Fatalf("events = %+v, want a failed create for a", ev.list)
+	}
+}
+
 func TestCreateWithATitleLabelsEveryDesktop(t *testing.T) {
 	rt := fleettest.New()
 	warm(rt)

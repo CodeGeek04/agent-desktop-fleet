@@ -85,6 +85,18 @@ func TestCreateDesktopWithoutANameRecordsTheID(t *testing.T) {
 	}
 }
 
+func TestFailedCreateDesktopRecordsTheNameAskedFor(t *testing.T) {
+	rec := &memRecorder{}
+	cs := connectWith(t, newTestRuntime(), Options{Version: "test", Activity: rec})
+	call(t, cs, "create_desktop", map[string]any{"name": "a"})
+	if res := call(t, cs, "create_desktop", map[string]any{"name": "a"}); !res.IsError {
+		t.Fatalf("want a tool error, got %s", text(res))
+	}
+	if ev := rec.all(); len(ev) != 2 || ev[1].Desktop != "a" || ev[1].OK {
+		t.Fatalf("events = %+v, want a failed create for a", ev)
+	}
+}
+
 func TestCreateDesktopSchemaNeedsNoName(t *testing.T) {
 	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
 	if err != nil {
