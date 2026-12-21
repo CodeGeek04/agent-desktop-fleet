@@ -29,7 +29,7 @@ type desktopInfo struct {
 type createIn struct {
 	Name           string `json:"name,omitempty" jsonschema:"the desktop's ID: 1 to 40 lowercase letters, digits or dashes, unique on this computer. Usually leave it out: adf then picks a free ID such as d-7f3a2c1b and the reply states it."`
 	Title          string `json:"title,omitempty" jsonschema:"what the desktop is for, shown to people in the console, such as \"Checkout test, user 2\": one line, at most 80 characters; titles may repeat"`
-	Description    string `json:"description,omitempty" jsonschema:"more detail for people, one line, at most 300 characters"`
+	Description    string `json:"description,omitempty" jsonschema:"more detail for people, one line, at most 255 characters"`
 	OS             string `json:"os,omitempty" jsonschema:"which desktop to create (see the tool description); omit for debian"`
 	BrowserControl bool   `json:"browser_control,omitempty" jsonschema:"Debian only (os \"debian\", with Firefox): ubuntu desktops do not offer it yet. Leave off unless a program on this computer will connect over WebDriver BiDi (for example to record network requests and console messages); the screenshot and action tools do not need it. Sites can tell such a browser is automated. It adds about 4 seconds to the create. It ends if the desktop is stopped and started. Clients must send the header Host: 127.0.0.1:9222."`
 }
@@ -75,7 +75,7 @@ type nameIn struct {
 type editIn struct {
 	Desktop     string  `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	Title       *string `json:"title,omitempty" jsonschema:"new title: one line, at most 80 characters; an empty string removes it; leave it out to keep the current one"`
-	Description *string `json:"description,omitempty" jsonschema:"new description: one line, at most 300 characters; an empty string removes it; leave it out to keep the current one"`
+	Description *string `json:"description,omitempty" jsonschema:"new description: one line, at most 255 characters; an empty string removes it; leave it out to keep the current one"`
 }
 
 func (t *tools) addLifecycle(s *mcp.Server) {

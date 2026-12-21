@@ -30,7 +30,7 @@
       title="What the desktop is for, such as Checkout test, user 2. One line, at most 80 characters.">
     <label for="create-description" class="visually-hidden">Description for the new desktop (optional)</label>
     <input id="create-description" class="create-description" placeholder="Description (optional)" autocomplete="off"
-      title="More detail for people. One line, at most 300 characters.">
+      title="More detail for people. One line, at most 255 characters.">
     <label for="create-name" class="visually-hidden">ID for the new desktop (optional; picked automatically when empty)</label>
     <input id="create-name" class="create-id" placeholder="ID: automatic" autocomplete="off" spellcheck="false"
       pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" title="Optional. 1 to 40 lowercase letters, digits or dashes; left empty, adf picks one such as d-7f3a2c1b">
@@ -143,7 +143,7 @@
     <input id="edit-title" autocomplete="off" placeholder="No title">
     <label for="edit-description">Description</label>
     <input id="edit-description" autocomplete="off" placeholder="No description">
-    <p class="fine">One line each, at most 80 and 300 characters. Leave a field empty to remove it.</p>
+    <p class="fine">One line each, at most 80 and 255 characters. Leave a field empty to remove it.</p>
     <p class="form-error" id="edit-error" role="alert" hidden></p>
     <div class="dialog-actions">
       <button type="button" class="btn" id="edit-cancel">Cancel</button>

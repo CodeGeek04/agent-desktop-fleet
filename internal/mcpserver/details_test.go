@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
@@ -94,6 +95,41 @@ func TestFailedCreateDesktopRecordsTheNameAskedFor(t *testing.T) {
 	}
 	if ev := rec.all(); len(ev) != 2 || ev[1].Desktop != "a" || ev[1].OK {
 		t.Fatalf("events = %+v, want a failed create for a", ev)
+	}
+}
+
+func TestTitleSchemasStateTheLimits(t *testing.T) {
+	res, err := connect(t, newTestRuntime()).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"title":       fmt.Sprintf("at most %d characters", fleet.MaxTitle),
+		"description": fmt.Sprintf("at most %d characters", fleet.MaxDescription),
+	}
+	seen := 0
+	for _, tool := range res.Tools {
+		if tool.Name != "create_desktop" && tool.Name != "edit_desktop" {
+			continue
+		}
+		seen++
+		raw, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		for field, limit := range want {
+			if d := s.Properties[field].Description; !strings.Contains(d, limit) {
+				t.Errorf("%s %s description = %q, want %q in it", tool.Name, field, d, limit)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("found %d of the two tools", seen)
 	}
 }
 

@@ -117,7 +117,7 @@ adf edit d-7f3a2c1b --description "Pays with the test card"
 adf edit d-7f3a2c1b --title ""                       # an empty value removes it
 ```
 
-- A title is one line of at most 80 characters, a description at most 300. Titles may repeat.
+- A title is one line of at most 80 characters, a description at most 255. Titles may repeat.
 - They change in any state without waking the desktop: `adf edit`, the MCP tool `edit_desktop`, or
   Edit in the console.
 - Agents give them too: `create_desktop` takes `title` and `description`, and without `name` its

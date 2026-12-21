@@ -16,12 +16,13 @@ import (
 
 // A desktop's title and description are free text that people and agents give it, kept as
 // labels on its machine. The name stays the desktop's ID: the fixed handle tools use. Titles
-// may repeat across desktops.
+// may repeat across desktops. smolvm refuses a label value of more than 255 characters, which
+// it counts as Unicode code points like Go's runes, so both limits fit whatever the text.
 const (
 	LabelTitle       = "adf.title"
 	LabelDescription = "adf.description"
 	MaxTitle         = 80  // characters (runes) in a title
-	MaxDescription   = 300 // characters (runes) in a description
+	MaxDescription   = 255 // characters (runes) in a description
 )
 
 // Errors callers can test with errors.Is.

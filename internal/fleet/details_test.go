@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
@@ -50,12 +51,18 @@ func TestCleanTitleRefusesControlCharactersAndLongText(t *testing.T) {
 }
 
 func TestCleanDescriptionAllowsMore(t *testing.T) {
-	long := strings.Repeat("d", MaxDescription)
-	if got, err := CleanDescription(" " + long + " "); err != nil || got != long {
-		t.Fatalf("CleanDescription(300 characters) = %d characters, %v", len(got), err)
+	// smolvm refuses a label value of more than 255 characters (Unicode code points, as Go counts runes).
+	if MaxDescription != 255 || MaxTitle > 255 {
+		t.Fatalf("MaxDescription = %d, MaxTitle = %d; both must fit a smolvm label value (255 characters)", MaxDescription, MaxTitle)
 	}
+	for _, long := range []string{strings.Repeat("d", MaxDescription), strings.Repeat("\u00e9", MaxDescription), strings.Repeat("\U0001F600", MaxDescription)} {
+		if got, err := CleanDescription(" " + long + " "); err != nil || got != long {
+			t.Fatalf("CleanDescription(%d characters) = %d characters, %v", MaxDescription, utf8.RuneCountInString(got), err)
+		}
+	}
+	long := strings.Repeat("d", MaxDescription)
 	_, err := CleanDescription(long + "d")
-	if !errors.Is(err, ErrInvalidText) || !strings.Contains(err.Error(), "description") || !strings.Contains(err.Error(), "300") {
+	if !errors.Is(err, ErrInvalidText) || !strings.Contains(err.Error(), "description") || !strings.Contains(err.Error(), "255") {
 		t.Fatalf("err = %v, want ErrInvalidText naming the description and the limit", err)
 	}
 	if _, err := CleanDescription("a\tb"); !errors.Is(err, ErrInvalidText) {

@@ -10,7 +10,7 @@ Give each desktop a title and a description for people, and let adf pick its ID.
 ### Added
 
 - **Titles and descriptions.** A desktop can have a title, such as "Checkout test, user 2" (one
-  line, at most 80 characters), and a description (at most 300). Titles may repeat; the name stays
+  line, at most 80 characters), and a description (at most 255). Titles may repeat; the name stays
   the desktop's unique ID, which every tool uses. Give them with `title` and `description` in the
   MCP tool `create_desktop`, `--title` and `--description` on `adf create`, or the console's create
   form.
