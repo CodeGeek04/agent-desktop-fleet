@@ -648,12 +648,12 @@ $("create-form").addEventListener("submit", async (ev) => {
 
 // Editing a title and description, from a tile or the focused view.
 
-let editing = null;
+let editing = null; // {name, title, description} as the dialog showed them when it opened
 
 function openEdit(name) {
   const d = desktop(name);
   if (!d || $("edit-dialog").open) return;
-  editing = name;
+  editing = { name, title: d.title || "", description: d.description || "" };
   $("edit-id").textContent = name;
   $("edit-title").value = d.title || "";
   $("edit-description").value = d.description || "";
@@ -664,19 +664,29 @@ function openEdit(name) {
 
 $("edit-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const name = editing;
-  if (!name) return;
+  const was = editing;
+  if (!was) return;
+  // Send only the fields the person changed, so a change made elsewhere to the other one stays.
+  const body = {};
+  const title = $("edit-title").value, description = $("edit-description").value;
+  if (title.trim() !== was.title.trim()) body.title = title;
+  if (description.trim() !== was.description.trim()) body.description = description;
+  const changed = Object.keys(body);
+  if (!changed.length) {
+    $("edit-dialog").close();
+    return;
+  }
   const save = $("edit-save");
   save.disabled = true;
   $("edit-error").hidden = true;
   try {
-    await api(`/api/desktops/${enc(name)}`, {
+    await api(`/api/desktops/${enc(was.name)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: $("edit-title").value, description: $("edit-description").value }),
+      body: JSON.stringify(body),
     });
     $("edit-dialog").close();
-    toast(`Saved the title and description of ${name}`);
+    toast(`Saved the ${changed.join(" and ")} of ${was.name}`);
     await refreshDesktops();
   } catch (err) {
     // Toasts sit under the dialog's backdrop, so the error shows in the dialog.
