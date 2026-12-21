@@ -468,6 +468,10 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 			return fmt.Errorf("wake %q to save it: %w", name, err)
 		}
 	}
+	// Read the labels again: waking takes a while, and the title may have changed meanwhile.
+	if now, err := m.find(ctx, mc.Name); err == nil && now != nil {
+		mc = now
+	}
 	m.saveMeta(ctx, name, *mc)
 	m.logf(ctx, "saving desktop %q to %s", name, path)
 	err = m.RT.Checkpoint(ctx, smolvm.CheckpointOpts{Name: mc.Name, Output: path, Store: store})

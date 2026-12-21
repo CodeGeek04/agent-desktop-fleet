@@ -412,6 +412,24 @@ func TestSaveStillSavesWhenTheTitleCannotBeWritten(t *testing.T) {
 	}
 }
 
+func TestSaveWritesTheTitleAsItIsAfterWaking(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "stopped", "Old", "Old description")
+	writes := metaWrites(rt, nil)
+	rt.StartFunc = func(name string, _ bool) error {
+		// An edit lands while the desktop boots for the save.
+		rt.Machines[name].Labels[LabelTitle] = "New"
+		delete(rt.Machines[name].Labels, LabelDescription)
+		return nil
+	}
+	if err := testManager(rt).Save(ctx, "a", "/s/a.checkpoint", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(*writes) != 1 || (*writes)[0] != `{"title":"New"}` {
+		t.Fatalf("writes = %q, want the title as it is after waking", *writes)
+	}
+}
+
 // failMetaWrite makes the write of /etc/adf-meta.json fail, and the removal of the old file
 // fail with rmErr when it is not nil.
 func failMetaWrite(rt *fleettest.Fake, rmErr error) {

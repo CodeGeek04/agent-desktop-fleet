@@ -79,7 +79,13 @@ func (f *Fake) List(context.Context) ([]smolvm.Machine, error) {
 	}
 	out := make([]smolvm.Machine, 0, len(f.Machines))
 	for _, m := range f.Machines {
-		out = append(out, *m)
+		c := *m
+		// A copy, as smolvm gives: what a caller holds does not change with later calls.
+		c.Labels = make(map[string]string, len(m.Labels))
+		for k, v := range m.Labels {
+			c.Labels[k] = v
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
