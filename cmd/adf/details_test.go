@@ -115,13 +115,14 @@ func TestLsShowsTitlesLast(t *testing.T) {
 	desktop(rt, "b", "paused", map[string]string{fleet.LabelTitle: strings.Repeat("long ", 20)})
 	desktop(rt, "c", "stopped", map[string]string{fleet.LabelTitle: "set\x1b[31m by\nsmolvm"})
 	desktop(rt, "d", "running", nil)
+	desktop(rt, "e", "running", map[string]string{fleet.LabelTitle: "invoice\u202efdp.exe \U0001F468\u200d\U0001F469"})
 	a, _ := testApp(rt)
 	out, _, err := run(t, a, "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) != 5 || strings.Join(strings.Fields(lines[0]), " ") != "NAME STATE OS TITLE" {
+	if len(lines) != 6 || strings.Join(strings.Fields(lines[0]), " ") != "NAME STATE OS TITLE" {
 		t.Fatalf("out = %q", out)
 	}
 	if !strings.HasSuffix(lines[1], "Shop") || !strings.HasPrefix(lines[1], "a ") {
@@ -135,6 +136,9 @@ func TestLsShowsTitlesLast(t *testing.T) {
 	}
 	if strings.Join(strings.Fields(lines[4]), " ") != "d running debian" {
 		t.Errorf("row d = %q", lines[4])
+	}
+	if !strings.HasSuffix(lines[5], "invoice fdp.exe \U0001F468\u200d\U0001F469") {
+		t.Errorf("row e = %+q, want the direction override shown as a space and the emoji joiner kept", lines[5])
 	}
 }
 

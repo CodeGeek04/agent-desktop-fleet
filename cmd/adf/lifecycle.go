@@ -7,7 +7,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -414,11 +413,11 @@ func detailsText(d fleet.Desktop) string {
 	return title + ", " + description
 }
 
-// cell fits free text into a table cell: control characters, which smolvm labels set by hand
-// could hold, become spaces, and text longer than limit characters is cut with "...".
+// cell fits free text into a table cell: characters a title may not hold, which smolvm labels
+// set by hand could, become spaces, and text longer than limit characters is cut with "...".
 func cell(s string, limit int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+		if fleet.RefusedInText(r) {
 			return ' '
 		}
 		return r
