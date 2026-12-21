@@ -108,8 +108,8 @@ lists the choices with the state of each template, and `adf ls` shows each deskt
 
 A desktop's name is its ID (such as `a`, `shop` or `d-7f3a2c1b`): unique, fixed, and what every
 command and tool uses. Leave it out and adf picks a free one and prints it. A desktop can also have
-a title and a description, free text for people that the console, `adf ls` and `list_desktops`
-show.
+a title and a description, free text for people. The console and `list_desktops` show both;
+`adf ls` shows the title.
 
 ```sh
 adf create --title "Checkout test, user 2"           # prints the ID adf picked, such as d-7f3a2c1b
@@ -117,7 +117,9 @@ adf edit d-7f3a2c1b --description "Pays with the test card"
 adf edit d-7f3a2c1b --title ""                       # an empty value removes it
 ```
 
-- A title is one line of at most 80 characters, a description at most 255. Titles may repeat.
+- A title is one line of at most 80 characters, a description at most 255. Neither may hold
+  control characters or invisible formatting characters such as direction marks and zero-width
+  spaces (the joiners inside emoji such as families are fine). Titles may repeat.
 - They change in any state without waking the desktop: `adf edit`, the MCP tool `edit_desktop`, or
   Edit in the console.
 - Agents give them too: `create_desktop` takes `title` and `description`, and without `name` its
@@ -239,10 +241,10 @@ Opens a local page with every desktop live, its title (with its ID smaller) and 
 OS, CPU and memory, and the latest agent action. A desktop's border turns amber while an agent acts
 on it. Click a desktop to watch it closely, follow its activity feed, or press "Take control" to
 use your own mouse and keyboard on it. You can also create desktops there, with a title,
-description, OS and an optional ID, and change a desktop's title and description with Edit. Agent actions from every `adf mcp` process (for
-example, each Claude Code session) and every `adf` command run in a terminal (marked CLI) show up
-as they happen. The page is served on 127.0.0.1 only, and the link it prints carries a one-time
-token.
+description, OS and an optional ID, and change a desktop's title and description with Edit. Agent
+actions from every `adf mcp` process (for example, each Claude Code session) and every `adf`
+command run in a terminal (marked CLI) show up as they happen. The page is served on 127.0.0.1
+only, and the link it prints carries a one-time token.
 
 ## Save a desktop and restore it anywhere
 

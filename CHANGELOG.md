@@ -10,10 +10,11 @@ Give each desktop a title and a description for people, and let adf pick its ID.
 ### Added
 
 - **Titles and descriptions.** A desktop can have a title, such as "Checkout test, user 2" (one
-  line, at most 80 characters), and a description (at most 255). Titles may repeat; the name stays
-  the desktop's unique ID, which every tool uses. Give them with `title` and `description` in the
-  MCP tool `create_desktop`, `--title` and `--description` on `adf create`, or the console's create
-  form.
+  line, at most 80 characters), and a description (at most 255). Neither may hold control
+  characters or invisible formatting characters such as direction marks and zero-width spaces.
+  Titles may repeat; the name stays the desktop's unique ID, which every tool uses. Give them with
+  `title` and `description` in the MCP tool `create_desktop`, `--title` and `--description` on
+  `adf create`, or the console's create form.
 - **Change them at any time,** without waking the desktop: the new MCP tool `edit_desktop`,
   `adf edit NAME --title T --description D` (an empty value removes one), or Edit in the console,
   which uses a new `PATCH /api/desktops/NAME` endpoint.
@@ -29,6 +30,8 @@ Give each desktop a title and a description for people, and let adf pick its ID.
 - Save and restore keep a desktop's title and description: `adf save` writes them into the
   desktop as `/etc/adf-meta.json` just before the checkpoint, and `adf restore` reads them back. A
   copy saved by an older adf restores with no title.
+- `adf ls` has a new last column, TITLE. Scripts that read its columns by position still find
+  NAME, STATE and OS where they were.
 - `adf restore` picks an ID when the file name is taken (a second copy) or is not a valid ID,
   instead of failing. `--name` still chooses one.
 - The MCP server instructions and the adf skill tell agents to give each desktop a title and leave
