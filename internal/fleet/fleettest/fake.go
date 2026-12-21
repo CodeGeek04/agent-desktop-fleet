@@ -37,6 +37,8 @@ type Fake struct {
 	ListFunc func() error
 	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
 	SetLabelsFunc func(name string, labels map[string]string) error
+	// RemoveLabelsFunc, when set, can make RemoveLabels fail: a non-nil error changes nothing.
+	RemoveLabelsFunc func(name string, keys []string) error
 	// PublishFunc, when set, can make PublishPort fail: a non-nil error publishes nothing.
 	PublishFunc func(name string, host, guest int) error
 }
@@ -301,5 +303,35 @@ func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]strin
 		merged[k] = v
 	}
 	m.Labels = merged // a new map, so copies List handed out earlier do not change under a reader
+	return nil
+}
+
+// RemoveLabels implements fleet.Runtime. It records "unlabel NAME k1,k2" with the keys sorted.
+func (f *Fake) RemoveLabels(_ context.Context, name string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	if f.RemoveLabelsFunc != nil {
+		if err := f.RemoveLabelsFunc(name, keys); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sorted := append([]string(nil), keys...)
+	sort.Strings(sorted)
+	f.record(fmt.Sprintf("unlabel %s %s", name, strings.Join(sorted, ",")))
+	m, ok := f.Machines[name]
+	if !ok {
+		return fmt.Errorf("vm not found: %s", name)
+	}
+	kept := make(map[string]string, len(m.Labels))
+	for k, v := range m.Labels {
+		kept[k] = v
+	}
+	for _, k := range keys {
+		delete(kept, k)
+	}
+	m.Labels = kept // a new map, so copies List handed out earlier do not change under a reader
 	return nil
 }

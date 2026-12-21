@@ -193,3 +193,119 @@ func TestListReadsTitleAndDescriptionLabels(t *testing.T) {
 		t.Fatalf("list = %+v, want %+v", ds, want)
 	}
 }
+
+func ptr(s string) *string { return &s }
+
+// titledDesktop adds a desktop in state with a title and description.
+func titledDesktop(rt *fleettest.Fake, name, state, title, description string) {
+	desktopIn(rt, name, state)
+	labels := rt.Machines[DesktopPrefix+name].Labels
+	if title != "" {
+		labels[LabelTitle] = title
+	}
+	if description != "" {
+		labels[LabelDescription] = description
+	}
+}
+
+func TestEditSetsAndClearsWithoutWaking(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "paused", "Old title", "Old description")
+	d, err := testManager(rt).Edit(ctx, "a", EditOptions{Title: ptr("  New title, v=2 \U0001F600 "), Description: ptr("")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "a" || d.State != "paused" || d.Title != "New title, v=2 \U0001F600" || d.Description != "" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	want := []string{"label adf-a adf.title=New title, v=2 \U0001F600", "unlabel adf-a adf.description"}
+	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	labels := rt.Machines["adf-a"].Labels
+	if labels[LabelTitle] != "New title, v=2 \U0001F600" || labels[LabelRole] != RoleDesktop {
+		t.Fatalf("labels = %v", labels)
+	}
+	if _, ok := labels[LabelDescription]; ok {
+		t.Fatalf("labels = %v, want the description removed", labels)
+	}
+	if rt.Machines["adf-a"].State != "paused" {
+		t.Fatal("editing must not wake the desktop")
+	}
+}
+
+func TestEditLeavesAbsentFieldsAlone(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "stopped", "Keep me", "")
+	d, err := testManager(rt).Edit(ctx, "a", EditOptions{Description: ptr("Added")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Title != "Keep me" || d.Description != "Added" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	if got := rt.Calls(); !reflect.DeepEqual(got, []string{"label adf-a adf.description=Added"}) {
+		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestEditThatChangesNothingRunsNothing(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "Same", "")
+	if _, err := testManager(rt).Edit(ctx, "a", EditOptions{Title: ptr("Same"), Description: ptr("")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.Calls(); len(got) != 0 {
+		t.Fatalf("calls = %q, want none", got)
+	}
+}
+
+func TestEditRefusesTemplatesAndMissingDesktops(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	ubuntuTemplate(rt, "running")
+	m := testManager(rt)
+	for _, name := range []string{"nope", "template-ubuntu"} {
+		if _, err := m.Edit(ctx, name, EditOptions{Title: ptr("x")}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Edit(%q) err = %v, want ErrNotFound", name, err)
+		}
+	}
+	if _, err := m.Edit(ctx, "Bad_Name", EditOptions{Title: ptr("x")}); !errors.Is(err, ErrInvalidName) {
+		t.Errorf("err = %v, want ErrInvalidName", err)
+	}
+	for _, mc := range rt.Machines {
+		if mc.Labels[LabelTitle] != "" {
+			t.Fatalf("machine %s got a title: %v", mc.Name, mc.Labels)
+		}
+	}
+}
+
+func TestEditChecksTheTextBeforeLookingUpTheDesktop(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "", "")
+	m := testManager(rt)
+	for _, e := range []EditOptions{
+		{Title: ptr("a\tb")},
+		{Description: ptr(strings.Repeat("x", MaxDescription+1))},
+	} {
+		if _, err := m.Edit(ctx, "a", e); !errors.Is(err, ErrInvalidText) {
+			t.Errorf("err = %v, want ErrInvalidText", err)
+		}
+	}
+	if _, err := m.Edit(ctx, "a", EditOptions{}); !errors.Is(err, ErrNoChange) {
+		t.Errorf("err = %v, want ErrNoChange", err)
+	}
+	if got := rt.Calls(); len(got) != 0 {
+		t.Fatalf("calls = %q, want none", got)
+	}
+}
+
+func TestEditReportsALabelFailure(t *testing.T) {
+	rt := fleettest.New()
+	titledDesktop(rt, "a", "running", "", "")
+	rt.SetLabelsFunc = func(string, map[string]string) error { return errors.New("label store unavailable") }
+	_, err := testManager(rt).Edit(ctx, "a", EditOptions{Title: ptr("x")})
+	if err == nil || !strings.Contains(err.Error(), "label store unavailable") {
+		t.Fatalf("err = %v", err)
+	}
+}

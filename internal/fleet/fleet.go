@@ -52,6 +52,7 @@ type Runtime interface {
 	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
 	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
 	SetLabels(ctx context.Context, name string, labels map[string]string) error
+	RemoveLabels(ctx context.Context, name string, keys []string) error
 	PublishPort(ctx context.Context, name string, host, guest int) error
 }
 
@@ -318,11 +319,16 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 		if mc.Labels[LabelRole] != RoleDesktop || !strings.HasPrefix(mc.Name, DesktopPrefix) {
 			continue
 		}
-		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
-			BrowserPort: browserPort(mc), Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]})
+		out = append(out, desktopOf(mc))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// desktopOf describes a desktop's machine.
+func desktopOf(mc smolvm.Machine) Desktop {
+	return Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
+		BrowserPort: browserPort(mc), Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]}
 }
 
 // errNoDesktop is the error for a name that is not a desktop a client may act on.

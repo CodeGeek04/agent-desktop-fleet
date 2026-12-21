@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,8 +19,13 @@ const (
 	MaxDescription   = 300 // characters (runes) in a description
 )
 
-// ErrInvalidText marks a title or description that is not a single line of text within its limit.
-var ErrInvalidText = errors.New("invalid text")
+// Errors callers can test with errors.Is.
+var (
+	// ErrInvalidText marks a title or description that is not a single line of text within its limit.
+	ErrInvalidText = errors.New("invalid text")
+	// ErrNoChange marks an edit that names nothing to change.
+	ErrNoChange = errors.New("nothing to change: give a title, a description or both")
+)
 
 // CleanTitle trims a title and checks it: a single line without control characters, and at
 // most MaxTitle characters. An empty result means no title.
@@ -43,4 +49,65 @@ func cleanText(what, s string, limit int) (string, error) {
 		return "", fmt.Errorf("%w: the %s has %d characters; use at most %d", ErrInvalidText, what, n, limit)
 	}
 	return s, nil
+}
+
+// EditOptions changes a desktop's title and description. A nil field stays as it is, and an
+// empty string clears it.
+type EditOptions struct {
+	Title       *string
+	Description *string
+}
+
+// Edit changes a desktop's title and description, and returns the desktop as it is afterwards.
+// They are labels on its machine, so this works in any state and never wakes the desktop. The
+// text is checked before anything else, and templates are refused like missing desktops.
+func (m *Manager) Edit(ctx context.Context, name string, e EditOptions) (Desktop, error) {
+	if e.Title == nil && e.Description == nil {
+		return Desktop{}, ErrNoChange
+	}
+	type change struct{ label, value string }
+	var changes []change
+	if e.Title != nil {
+		v, err := CleanTitle(*e.Title)
+		if err != nil {
+			return Desktop{}, err
+		}
+		changes = append(changes, change{LabelTitle, v})
+	}
+	if e.Description != nil {
+		v, err := CleanDescription(*e.Description)
+		if err != nil {
+			return Desktop{}, err
+		}
+		changes = append(changes, change{LabelDescription, v})
+	}
+	mc, err := m.mustFind(ctx, name)
+	if err != nil {
+		return Desktop{}, err
+	}
+	set := map[string]string{}
+	var remove []string
+	labels := make(map[string]string, len(mc.Labels)+len(changes))
+	for k, v := range mc.Labels {
+		labels[k] = v
+	}
+	for _, c := range changes {
+		cur, has := mc.Labels[c.label]
+		switch {
+		case c.value == "" && has:
+			remove = append(remove, c.label)
+			delete(labels, c.label)
+		case c.value != "" && c.value != cur:
+			set[c.label] = c.value
+			labels[c.label] = c.value
+		}
+	}
+	if err := m.RT.SetLabels(ctx, mc.Name, set); err != nil {
+		return Desktop{}, fmt.Errorf("edit %q: %w", name, err)
+	}
+	if err := m.RT.RemoveLabels(ctx, mc.Name, remove); err != nil {
+		return Desktop{}, fmt.Errorf("edit %q: %w", name, err)
+	}
+	mc.Labels = labels
+	return desktopOf(*mc), nil
 }
