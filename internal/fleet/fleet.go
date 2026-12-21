@@ -3,6 +3,8 @@ package fleet
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +52,7 @@ type Runtime interface {
 	Checkpoint(ctx context.Context, opts smolvm.CheckpointOpts) error
 	Restore(ctx context.Context, opts smolvm.RestoreOpts) error
 	SetLabels(ctx context.Context, name string, labels map[string]string) error
+	UpdateLabels(ctx context.Context, name string, set map[string]string, remove []string) error
 	PublishPort(ctx context.Context, name string, host, guest int) error
 }
 
@@ -177,7 +180,7 @@ func findIn(ms []smolvm.Machine, name string) *smolvm.Machine {
 
 // Desktop is one agent desktop.
 type Desktop struct {
-	Name    string // user-facing name, such as "a"
+	Name    string // the desktop's ID, such as "a" or "d-7f3a2c1b": unique, fixed, used by every tool
 	Machine string // runtime machine name, such as "adf-a"
 	State   string // runtime state, such as "running" or "stopped"
 	OS      string // catalog entry, such as "debian" or "ubuntu"
@@ -185,6 +188,8 @@ type Desktop struct {
 	// (guest port image.BrowserPort), or 0. The browser listens on it only after
 	// EnableBrowserControl has run since the desktop last started.
 	BrowserPort int
+	Title       string // free text for people, such as "Checkout test, user 2"; may repeat; empty means none
+	Description string // longer free text; empty means none
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -199,24 +204,58 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// CreateDesktop branches a new running desktop from the warm template of a catalog entry
-// (osName; empty means image.Default).
-func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Desktop, error) {
-	if err := ValidateNewName(name); err != nil {
-		return Desktop{}, err
+// CreateOptions describes a new desktop. Every field is optional.
+type CreateOptions struct {
+	Name        string // the desktop's ID; empty picks "d-" and 8 random hex characters
+	OS          string // catalog entry; empty means image.Default
+	Title       string // see CleanTitle
+	Description string // see CleanDescription
+}
+
+// Validate checks the name (when one is given), title and description, and returns the options
+// with the text trimmed. Front ends call it before any slow template work; CreateDesktop calls it
+// as well. It leaves OS alone: LookupOS checks that.
+func (o CreateOptions) Validate() (CreateOptions, error) {
+	if o.Name != "" {
+		if err := ValidateNewName(o.Name); err != nil {
+			return o, err
+		}
 	}
-	o, err := LookupOS(osName)
+	var err error
+	if o.Title, err = CleanTitle(o.Title); err != nil {
+		return o, err
+	}
+	if o.Description, err = CleanDescription(o.Description); err != nil {
+		return o, err
+	}
+	return o, nil
+}
+
+// CreateDesktop branches a new running desktop from the warm template of a catalog entry.
+// Without a name it picks a free ID, which the returned Desktop carries.
+func (m *Manager) CreateDesktop(ctx context.Context, opts CreateOptions) (Desktop, error) {
+	opts, err := opts.Validate()
 	if err != nil {
 		return Desktop{}, err
 	}
-	machine, template := DesktopPrefix+name, TemplateFor(o.Name)
+	o, err := LookupOS(opts.OS)
+	if err != nil {
+		return Desktop{}, err
+	}
+	template := TemplateFor(o.Name)
 	ms, err := m.RT.List(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if findIn(ms, machine) != nil {
+	name := opts.Name
+	if name == "" {
+		if name, err = freeID(ms); err != nil {
+			return Desktop{}, err
+		}
+	} else if findIn(ms, DesktopPrefix+name) != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
+	machine := DesktopPrefix + name
 	need := 1
 	if t := findIn(ms, template); t != nil && t.State != "running" {
 		need = 2 // the template starts as well; a missing one gets WarmTemplate's advice
@@ -227,9 +266,14 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err := m.WarmTemplate(ctx, o.Name); err != nil {
 		return Desktop{}, err
 	}
-	branch := smolvm.BranchOpts{
-		From: template, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name},
+	labels := map[string]string{LabelRole: RoleDesktop, LabelOS: o.Name}
+	if opts.Title != "" {
+		labels[LabelTitle] = opts.Title
 	}
+	if opts.Description != "" {
+		labels[LabelDescription] = opts.Description
+	}
+	branch := smolvm.BranchOpts{From: template, Name: machine, Labels: labels}
 	err = m.RT.Branch(ctx, branch)
 	if err != nil {
 		// Another process's idle loop may have stopped the template just after WarmTemplate.
@@ -243,7 +287,25 @@ func (m *Manager) CreateDesktop(ctx context.Context, name, osName string) (Deskt
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}
-	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name, Title: opts.Title, Description: opts.Description}, nil
+}
+
+// newID returns a candidate desktop ID: "d-" and 8 random lowercase hex characters. Tests replace it.
+var newID = func() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // never fails on supported platforms
+	return "d-" + hex.EncodeToString(b[:])
+}
+
+// freeID picks an ID that no machine in ms has. A clash is very unlikely, but each one gets a
+// fresh try.
+func freeID(ms []smolvm.Machine) (string, error) {
+	for range 8 {
+		if id := newID(); findIn(ms, DesktopPrefix+id) == nil {
+			return id, nil
+		}
+	}
+	return "", errors.New("could not find a free desktop ID; try again, or give the desktop a name")
 }
 
 // List returns all desktops sorted by name.
@@ -257,11 +319,16 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 		if mc.Labels[LabelRole] != RoleDesktop || !strings.HasPrefix(mc.Name, DesktopPrefix) {
 			continue
 		}
-		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
-			BrowserPort: browserPort(mc)})
+		out = append(out, desktopOf(mc))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// desktopOf describes a desktop's machine.
+func desktopOf(mc smolvm.Machine) Desktop {
+	return Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
+		BrowserPort: browserPort(mc), Title: shown(mc.Labels[LabelTitle], MaxTitle), Description: shown(mc.Labels[LabelDescription], MaxDescription)}
 }
 
 // errNoDesktop is the error for a name that is not a desktop a client may act on.
@@ -401,6 +468,11 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 			return fmt.Errorf("wake %q to save it: %w", name, err)
 		}
 	}
+	// Read the labels again: waking takes a while, and the title may have changed meanwhile.
+	if now, err := m.find(ctx, mc.Name); err == nil && now != nil {
+		mc = now
+	}
+	m.saveMeta(ctx, name, *mc)
 	m.logf(ctx, "saving desktop %q to %s", name, path)
 	err = m.RT.Checkpoint(ctx, smolvm.CheckpointOpts{Name: mc.Name, Output: path, Store: store})
 	if err != nil {
@@ -420,20 +492,27 @@ func (m *Manager) Save(ctx context.Context, name, path, store string) error {
 }
 
 // Restore creates a desktop named name from a copy that Save wrote, and continues it where
-// it was saved. The copy does not need this computer's template. The restored desktop keeps
-// its catalog entry (OS).
+// it was saved. An empty name picks a free ID, which the returned Desktop carries. The copy
+// does not need this computer's template. The restored desktop keeps its catalog entry (OS),
+// title and description.
 func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, error) {
-	if err := ValidateNewName(name); err != nil {
-		return Desktop{}, err
+	if name != "" {
+		if err := ValidateNewName(name); err != nil {
+			return Desktop{}, err
+		}
 	}
-	machine := DesktopPrefix + name
-	existing, err := m.find(ctx, machine)
+	ms, err := m.RT.List(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if existing != nil {
+	if name == "" {
+		if name, err = freeID(ms); err != nil {
+			return Desktop{}, err
+		}
+	} else if findIn(ms, DesktopPrefix+name) != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
+	machine := DesktopPrefix + name
 	if err := m.checkCapacity(ctx, 1); err != nil {
 		return Desktop{}, err
 	}
@@ -453,9 +532,29 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 		return Desktop{}, fmt.Errorf("start restored desktop %q: %w", name, err)
 	}
 	o, err := m.restoredOS(ctx, machine)
-	if err == nil && o.Name != image.Debian.Name {
-		// A missing label already means Debian, so Debian restores stay as they were.
-		err = m.RT.SetLabels(ctx, machine, map[string]string{LabelOS: o.Name})
+	var meta guestMeta
+	if err == nil {
+		meta = m.restoredMeta(ctx, name, machine)
+		labels := map[string]string{}
+		if o.Name != image.Debian.Name {
+			// A missing label already means Debian, so Debian restores stay as they were.
+			labels[LabelOS] = o.Name
+		}
+		if meta.Title != "" {
+			labels[LabelTitle] = meta.Title
+		}
+		if meta.Description != "" {
+			labels[LabelDescription] = meta.Description
+		}
+		err = m.RT.SetLabels(ctx, machine, labels)
+		if err != nil && meta != (guestMeta{}) {
+			// The title is the guest's text: losing it is better than losing the restore.
+			m.logf(ctx, "could not label %q with its title and description (%v); restoring it without them", name, err)
+			meta = guestMeta{}
+			delete(labels, LabelTitle)
+			delete(labels, LabelDescription)
+			err = m.RT.SetLabels(ctx, machine, labels)
+		}
 	}
 	if err != nil {
 		cleanup()
@@ -464,16 +563,16 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 	if err := m.waitDesktopReady(ctx, machine, o.WindowClass); err != nil {
 		return Desktop{}, err
 	}
-	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", OS: o.Name, Title: meta.Title, Description: meta.Description}, nil
 }
 
 // restoredOS reads a restored desktop's catalog entry from /etc/adf-os. smolvm checkpoints do
 // not keep labels, so the guest is the only record. The Debian image never writes the file,
-// so a missing or empty one means Debian.
+// so a missing or empty one means Debian. An OS name is a few bytes, so 64 is plenty.
 func (m *Manager) restoredOS(ctx context.Context, machine string) (image.OS, error) {
-	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", "cat /etc/adf-os 2>/dev/null || true")
+	out, err := m.readGuestFile(ctx, machine, "/etc/adf-os", 64)
 	if err != nil {
-		return image.OS{}, fmt.Errorf("read /etc/adf-os: %w", err)
+		return image.OS{}, err
 	}
 	name := strings.TrimSpace(string(out))
 	if name == "" {

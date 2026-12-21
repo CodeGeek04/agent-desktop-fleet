@@ -100,6 +100,15 @@ func TestLifecycleArgs(t *testing.T) {
 		{"set labels", func(c *Client) error {
 			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.os": "ubuntu", "adf.used": "7"})
 		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.os=ubuntu", "--label", "adf.used=7"}},
+		{"set labels keeps the value verbatim", func(c *Client) error {
+			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.title": "Checkout, user=2 \u00e9\U0001F600"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=Checkout, user=2 \u00e9\U0001F600"}},
+		{"update labels sets and removes in one command", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", map[string]string{"adf.title": "New, v=2"}, []string{"adf.used", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=New, v=2", "--remove-label", "adf.description", "--remove-label", "adf.used"}},
+		{"update labels only removing", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", nil, []string{"adf.title", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--remove-label", "adf.description", "--remove-label", "adf.title"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },
@@ -214,6 +223,16 @@ func TestListParsesPortMappings(t *testing.T) {
 func TestSetLabelsWithNoLabelsRunsNothing(t *testing.T) {
 	f := &runner.Fake{}
 	if err := New("smolvm", f).SetLabels(ctx, "adf-a", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %q, want no command", f.Calls)
+	}
+}
+
+func TestUpdateLabelsWithNothingToChangeRunsNothing(t *testing.T) {
+	f := &runner.Fake{}
+	if err := New("smolvm", f).UpdateLabels(ctx, "adf-a", map[string]string{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.Calls) != 0 {

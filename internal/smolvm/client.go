@@ -185,10 +185,21 @@ func (c *Client) Restore(ctx context.Context, o RestoreOpts) error {
 // SetLabels sets labels on a machine, replacing any values the keys had. Labels are host-side
 // metadata, so this works while the machine runs.
 func (c *Client) SetLabels(ctx context.Context, name string, labels map[string]string) error {
-	if len(labels) == 0 {
+	return c.UpdateLabels(ctx, name, labels, nil)
+}
+
+// UpdateLabels sets the labels in set and removes the keys in remove, in one smolvm command so
+// that both changes happen or neither does. Like SetLabels, it works while the machine runs.
+func (c *Client) UpdateLabels(ctx context.Context, name string, set map[string]string, remove []string) error {
+	if len(set) == 0 && len(remove) == 0 {
 		return nil
 	}
-	args := append([]string{"--name", name}, labelArgs(labels)...)
+	args := append([]string{"--name", name}, labelArgs(set)...)
+	sorted := append([]string(nil), remove...)
+	sort.Strings(sorted)
+	for _, k := range sorted {
+		args = append(args, "--remove-label", k)
+	}
 	_, err := c.machine(ctx, nil, "update", args...)
 	return err
 }

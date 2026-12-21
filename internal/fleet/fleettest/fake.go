@@ -37,6 +37,8 @@ type Fake struct {
 	ListFunc func() error
 	// SetLabelsFunc, when set, can make SetLabels fail: a non-nil error changes nothing.
 	SetLabelsFunc func(name string, labels map[string]string) error
+	// UpdateLabelsFunc, when set, can make UpdateLabels fail: a non-nil error changes nothing.
+	UpdateLabelsFunc func(name string, set map[string]string, remove []string) error
 	// PublishFunc, when set, can make PublishPort fail: a non-nil error publishes nothing.
 	PublishFunc func(name string, host, guest int) error
 }
@@ -77,7 +79,13 @@ func (f *Fake) List(context.Context) ([]smolvm.Machine, error) {
 	}
 	out := make([]smolvm.Machine, 0, len(f.Machines))
 	for _, m := range f.Machines {
-		out = append(out, *m)
+		c := *m
+		// A copy, as smolvm gives: what a caller holds does not change with later calls.
+		c.Labels = make(map[string]string, len(m.Labels))
+		for k, v := range m.Labels {
+			c.Labels[k] = v
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -301,5 +309,46 @@ func (f *Fake) SetLabels(_ context.Context, name string, labels map[string]strin
 		merged[k] = v
 	}
 	m.Labels = merged // a new map, so copies List handed out earlier do not change under a reader
+	return nil
+}
+
+// UpdateLabels implements fleet.Runtime. It records "relabel NAME k=v,... -k1 -k2" with the
+// removed keys sorted, and makes both changes or neither.
+func (f *Fake) UpdateLabels(_ context.Context, name string, set map[string]string, remove []string) error {
+	if len(set) == 0 && len(remove) == 0 {
+		return nil
+	}
+	if f.UpdateLabelsFunc != nil {
+		if err := f.UpdateLabelsFunc(name, set, remove); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sorted := append([]string(nil), remove...)
+	sort.Strings(sorted)
+	desc := "relabel " + name
+	if len(set) > 0 {
+		desc += " " + labelString(set)
+	}
+	for _, k := range sorted {
+		desc += " -" + k
+	}
+	f.record(desc)
+	m, ok := f.Machines[name]
+	if !ok {
+		return fmt.Errorf("vm not found: %s", name)
+	}
+	next := make(map[string]string, len(m.Labels)+len(set))
+	for k, v := range m.Labels {
+		next[k] = v
+	}
+	for k, v := range set {
+		next[k] = v
+	}
+	for _, k := range remove {
+		delete(next, k)
+	}
+	m.Labels = next
 	return nil
 }

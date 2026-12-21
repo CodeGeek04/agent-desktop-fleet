@@ -25,9 +25,15 @@
   <ul class="counts" id="counts" aria-label="Desktops by state"></ul>
 
   <form class="create" id="create-form">
-    <label for="create-name" class="visually-hidden">Name for the new desktop (optional)</label>
-    <input id="create-name" placeholder="Name (optional)" autocomplete="off" spellcheck="false"
-      pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" title="1 to 40 lowercase letters, digits or dashes">
+    <label for="create-title" class="visually-hidden">Title for the new desktop (optional)</label>
+    <input id="create-title" class="create-title" placeholder="Title (optional)" autocomplete="off"
+      title="What the desktop is for, such as Checkout test, user 2. One line, at most 80 characters.">
+    <label for="create-description" class="visually-hidden">Description for the new desktop (optional)</label>
+    <input id="create-description" class="create-description" placeholder="Description (optional)" autocomplete="off"
+      title="More detail for people. One line, at most 255 characters.">
+    <label for="create-name" class="visually-hidden">ID for the new desktop (optional; picked automatically when empty)</label>
+    <input id="create-name" class="create-id" placeholder="ID: automatic" autocomplete="off" spellcheck="false"
+      pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" title="Optional. 1 to 40 lowercase letters, digits or dashes; left empty, adf picks one such as d-7f3a2c1b">
     <label for="create-os" class="visually-hidden">Desktop environment</label>
     <select id="create-os" hidden aria-describedby="create-os-summary"></select>
     <span id="create-os-summary" class="visually-hidden"></span>
@@ -70,16 +76,20 @@
   <section id="focus-view" class="focus" hidden aria-labelledby="focus-name">
     <div class="focus-bar">
       <a href="#/" class="back">All desktops</a>
-      <h1 id="focus-name"></h1>
+      <h1 id="focus-name" dir="auto"></h1>
+      <span class="id" id="focus-id" hidden></span>
       <span class="state"><span class="lamp" id="focus-lamp" data-state="off"></span><span id="focus-state-text"></span></span>
       <span class="metrics" id="focus-metrics"></span>
       <div class="actions">
+        <button type="button" class="btn" id="edit-btn">Edit</button>
         <button type="button" class="btn" id="control-btn" aria-pressed="false">Take control</button>
         <button type="button" class="btn" id="sleep-btn">Pause</button>
         <button type="button" class="btn" id="save-btn">Save screenshot</button>
         <button type="button" class="btn danger" id="delete-btn">Delete</button>
       </div>
     </div>
+
+    <p class="desc focus-desc" id="focus-desc" dir="auto" hidden></p>
 
     <div class="focus-body">
       <div class="stage">
@@ -125,6 +135,23 @@
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
+<dialog id="edit-dialog" class="edit-dialog" aria-labelledby="edit-heading">
+  <form id="edit-form" class="edit-form">
+    <h2 id="edit-heading">Title and description</h2>
+    <p class="edit-id">ID <code id="edit-id"></code>, which stays the same</p>
+    <label for="edit-title">Title</label>
+    <input id="edit-title" autocomplete="off" placeholder="No title">
+    <label for="edit-description">Description</label>
+    <input id="edit-description" autocomplete="off" placeholder="No description">
+    <p class="fine">One line each, at most 80 and 255 characters. Leave a field empty to remove it.</p>
+    <p class="form-error" id="edit-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="edit-cancel">Cancel</button>
+      <button type="submit" class="btn primary" id="edit-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <template id="tile-template">
   <article class="tile" data-state="" data-tally="">
     <a class="screen-link">
@@ -135,12 +162,15 @@
     </a>
     <div class="umd">
       <span class="lamp" data-state="off"></span>
-      <a class="name"></a>
+      <a class="name" dir="auto"></a>
+      <span class="id" hidden></span>
       <span class="os-badge" hidden></span>
       <span class="state-text"></span>
       <span class="metrics"></span>
     </div>
+    <p class="desc" dir="auto" hidden></p>
     <div class="tile-actions">
+      <button type="button" class="btn small" data-act="edit">Edit</button>
       <button type="button" class="btn small" data-act="sleep">Pause</button>
       <button type="button" class="btn small danger" data-act="delete">Delete</button>
     </div>

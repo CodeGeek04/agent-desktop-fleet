@@ -105,7 +105,7 @@ func images(res *mcp.CallToolResult) [][]byte {
 
 func TestInstructionsGuideAgents(t *testing.T) {
 	got := connect(t, newTestRuntime()).InitializeResult().Instructions
-	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create", "ubuntu"} {
+	for _, want := range []string{"fleet_status", "subagents in parallel", "adf console", "delete the desktops you created", "did not create", "ubuntu", "title", "leave out name", "desktop ID", "edit_desktop"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions do not mention %q:\n%s", want, got)
 		}
@@ -196,7 +196,7 @@ func TestToolsAreListedWithDescriptions(t *testing.T) {
 // wantTools grows as tools are added in later tasks.
 var wantTools = []string{"list_desktops", "create_desktop", "delete_desktop", "screenshot", "click",
 	"move_mouse", "drag", "scroll", "type_text", "press_key", "cursor_position", "run_command",
-	"start_desktop", "pause_desktop", "fleet_status"}
+	"start_desktop", "pause_desktop", "fleet_status", "edit_desktop"}
 
 func desktopRuntime() *fleettest.Fake {
 	rt := newTestRuntime()
@@ -918,7 +918,7 @@ func TestCreateDesktopBrowserControlIsOptionalInTheSchema(t *testing.T) {
 		if _, ok := s.Properties["browser_control"]; !ok {
 			t.Fatalf("no browser_control property: %s", raw)
 		}
-		if len(s.Required) != 1 || s.Required[0] != "name" {
+		if len(s.Required) != 0 { // even name is optional: adf picks an ID
 			t.Fatalf("required = %v", s.Required)
 		}
 		return

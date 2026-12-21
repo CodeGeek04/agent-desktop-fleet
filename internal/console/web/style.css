@@ -132,7 +132,9 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .counts li { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .counts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .create { margin-left: auto; display: flex; gap: 8px; }
-.create input { width: 16ch; }
+.create .create-title { width: 20ch; }
+.create .create-description { width: 23ch; }
+.create .create-id { width: 15ch; }
 .create input, .create select { height: 34px; }
 
 /* Toolbar */
@@ -185,6 +187,12 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .umd { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; font-family: var(--font-label); }
 .umd .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 17px; text-decoration: none; }
 .umd .name:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* With a title, the ID sits after it, smaller: tools and URLs use it, people read the title. */
+/* Titles and descriptions take their direction from their own text and keep it to themselves,
+   so right-to-left text or a stray direction mark cannot reorder what sits beside it. */
+[dir="auto"] { unicode-bidi: isolate; }
+.id { flex: none; color: var(--faint); font: 500 13px/1.2 var(--mono); white-space: nowrap; }
+.desc { margin: 3px 0 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
 .umd .state-text { flex: none; color: var(--muted); font-weight: 500; font-size: 14px; }
 .tile[data-tally="agent"] .state-text { color: var(--amber); }
 .tile[data-tally="human"] .state-text, .tile[data-cond="error"] .state-text { color: var(--red); }
@@ -226,7 +234,9 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .focus-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 16px; }
 .back { color: var(--muted); font-size: 14px; text-underline-offset: 3px; }
 .back:hover { color: var(--text); }
-.focus-bar h1 { font-size: 26px; }
+.focus-bar h1 { font-size: 26px; min-width: 0; overflow-wrap: anywhere; }
+.focus-bar .id { font-size: 14px; }
+.focus-desc { margin: -8px 0 16px; font-size: 14.5px; }
 .state { display: flex; align-items: center; gap: 8px; color: var(--muted); font-family: var(--font-label); font-weight: 500; font-size: 15px; }
 .focus-bar .metrics { margin-left: 0; font-size: 14px; }
 .actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -253,16 +263,29 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .feed .who { grid-column: 2 / -1; color: var(--faint); font-size: 13px; }
 .feed .err { grid-column: 2 / -1; color: var(--red); overflow-wrap: anywhere; }
 
+/* Edit dialog */
+.edit-dialog { width: min(92vw, 52ch); padding: 20px 22px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-m); box-shadow: 0 20px 50px oklch(0.1 0.005 70 / 0.6); }
+.edit-dialog::backdrop { background: var(--scrim); }
+.edit-form h2 { font-size: 20px; }
+.edit-form .edit-id { margin: 4px 0 6px; color: var(--muted); font-size: 13.5px; }
+.edit-form label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 13.5px; }
+.edit-form input { width: 100%; }
+.edit-form .fine { margin: 10px 0 0; color: var(--faint); font-size: 13px; }
+.form-error { margin: 10px 0 0; color: var(--red); font-size: 13.5px; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
 /* Toasts */
 .toasts { position: fixed; left: 24px; bottom: 24px; z-index: 10; display: grid; gap: 8px; max-width: min(90vw, 56ch); }
 .toast { margin: 0; padding: 10px 14px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-m); box-shadow: 0 10px 30px oklch(0.1 0.005 70 / 0.5); animation: rise 220ms var(--ease); }
 .toast.error { border-color: var(--red); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
-@media (max-width: 1100px) {
+/* Below this width the create form's three fields would be squeezed, so it gets a row of its own. */
+@media (max-width: 1640px) {
   .bar { flex-wrap: wrap; gap: 10px 20px; }
   .create { margin-left: 0; flex: 1 1 100%; }
-  .create input { flex: 1; width: auto; }
+  .create .create-title, .create .create-description, .create .create-id { flex: 1; width: auto; }
+  .create .create-title { flex: 2; }
   .counts { margin-left: auto; }
 }
 @media (max-width: 900px) {
