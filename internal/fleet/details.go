@@ -34,13 +34,27 @@ var (
 	ErrNoChange = errors.New("nothing to change: give a title, a description or both")
 )
 
-// CleanTitle trims a title and checks it: a single line without control characters, and at
-// most MaxTitle characters. An empty result means no title.
+// CleanTitle trims a title and checks it: a single line with no character RefusedInText
+// refuses, and at most MaxTitle characters. An empty result means no title.
 func CleanTitle(s string) (string, error) { return cleanText("title", s, MaxTitle) }
 
 // CleanDescription trims a description and checks it like CleanTitle, with MaxDescription
 // characters at most.
 func CleanDescription(s string) (string, error) { return cleanText("description", s, MaxDescription) }
+
+// RefusedInText reports whether r may not appear in a title or description: a control
+// character, a line or paragraph separator, or an invisible format character (Unicode category
+// Cf). Format characters include the direction marks and overrides that make text read
+// differently from what it holds, zero-width spaces, and the tag characters that can hide text
+// from people but not from agents. The zero-width joiner and non-joiner stay: emoji such as
+// families need the joiner, and Persian and Indic scripts need both.
+func RefusedInText(r rune) bool { return lineBreaking(r) || invisibleFormat(r) }
+
+func lineBreaking(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) }
+
+func invisibleFormat(r rune) bool {
+	return unicode.Is(unicode.Cf, r) && r != '\u200D' && r != '\u200C'
+}
 
 func cleanText(what, s string, limit int) (string, error) {
 	s = strings.TrimSpace(s)
@@ -48,8 +62,11 @@ func cleanText(what, s string, limit int) (string, error) {
 		return "", fmt.Errorf("%w: the %s is not valid UTF-8", ErrInvalidText, what)
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
+		if lineBreaking(r) {
 			return "", fmt.Errorf("%w: the %s must be a single line without tabs or other control characters", ErrInvalidText, what)
+		}
+		if invisibleFormat(r) {
+			return "", fmt.Errorf("%w: the %s must not hold invisible formatting characters such as direction marks or zero-width spaces (found %U)", ErrInvalidText, what, r)
 		}
 	}
 	if n := utf8.RuneCountInString(s); n > limit {

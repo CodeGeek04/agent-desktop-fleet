@@ -53,6 +53,41 @@ func TestCleanTitleRefusesControlCharactersAndLongText(t *testing.T) {
 	}
 }
 
+func TestCleanTitleKeepsJoinersAndRightToLeftText(t *testing.T) {
+	for _, in := range []string{
+		"\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466 family", // ZWJ joins the family emoji
+		"\U0001F3F3\uFE0F\u200D\U0001F308",                                  // rainbow flag: variation selector and ZWJ
+		"\U0001F44D\U0001F3FD 1\uFE0F\u20E3",                                // skin tone and keycap
+		"\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645",                  // Persian needs the zero-width non-joiner
+		"\u0915\u094D\u200D\u0937",                                          // Devanagari with ZWJ
+		"\u05E9\u05DC\u05D5\u05DD test",                                     // right-to-left letters are text
+	} {
+		if got, err := CleanTitle(in); err != nil || got != in {
+			t.Errorf("CleanTitle(%+q) = %+q, %v; want it kept", in, got, err)
+		}
+	}
+}
+
+func TestCleanTitleRefusesInvisibleFormatCharacters(t *testing.T) {
+	for _, in := range []string{
+		"invoice\u202Efdp.exe", // right-to-left override: shows as "invoiceexe.pdf"
+		"a\u202Db", "a\u202Ab", "a\u202Bb", "a\u202Cb",
+		"a\u2066b\u2069", "a\u2067b", "a\u2068b", // isolates
+		"a\u200Eb", "a\u200Fb", "a\u061Cb", // direction marks
+		"zero\u200Bwidth", "bom\uFEFFinside", "word\u2060joiner", "soft\u00ADhyphen",
+		"tag\U000E0041\U000E0042", // tag characters can hide text from people but not from agents
+		"\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", // so subdivision flags go too
+	} {
+		_, err := CleanTitle(in)
+		if !errors.Is(err, ErrInvalidText) || !strings.Contains(err.Error(), "invisible") {
+			t.Errorf("CleanTitle(%+q) err = %v, want ErrInvalidText about invisible characters", in, err)
+		}
+		if _, err := CleanDescription(in); !errors.Is(err, ErrInvalidText) {
+			t.Errorf("CleanDescription(%+q) err = %v, want ErrInvalidText", in, err)
+		}
+	}
+}
+
 func TestCleanDescriptionAllowsMore(t *testing.T) {
 	// smolvm refuses a label value of more than 255 characters (Unicode code points, as Go counts runes).
 	if MaxDescription != 255 || MaxTitle > 255 {
@@ -563,6 +598,7 @@ func TestRestoreSalvagesWhatTheGuestWrote(t *testing.T) {
 		{"{}", "", ""},       // saved without a title
 		{`{"title": 5, "description": "kept"}`, "", "kept"},
 		{`{"title": "two\nlines", "description": "tab\there"}`, "", ""},
+		{`{"title": "invoice\u202efdp.exe", "description": "zero\u200bwidth"}`, "", ""},
 		{`{"title": "` + long + `", "description": "` + longDesc + `"}`, long[:MaxTitle], longDesc[:2*MaxDescription]},
 		{`{"title": "  padded  ", "extra": {"x": 1}}`, "padded", ""},
 		{`{"title": "` + strings.Repeat("x", 20000) + `"}`, "", ""}, // larger than the read limit: cut, so not JSON
