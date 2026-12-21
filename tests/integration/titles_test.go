@@ -55,16 +55,21 @@ func TestTitlesSurviveSaveAndRestore(t *testing.T) {
 		t.Fatalf("after create: title %q, description %q", got.Title, got.Description)
 	}
 
-	// Shell syntax in the description must stay text: Save passes it on stdin, never to a shell.
+	// Edit while paused: labels are host-side, so the desktop must stay paused. Shell syntax in
+	// the description must stay text: Save passes it on stdin, never to a shell.
+	if err := m.Pause(ctx, d.Name); err != nil {
+		t.Fatal(err)
+	}
 	title := "Edited, v=2 \u00fc"
 	description := `Pays with "4242", then $(touch /tmp/adf-pwned); touch /tmp/adf-pwned2 # done`
 	if _, err := m.Edit(ctx, d.Name, fleet.EditOptions{Title: &title, Description: &description}); err != nil {
 		t.Fatal(err)
 	}
-	if got := listed(d.Name); got.Title != title || got.Description != description || got.State != "running" {
-		t.Fatalf("after edit: %+v", got)
+	if got := listed(d.Name); got.Title != title || got.Description != description || got.State != "paused" {
+		t.Fatalf("after edit: %+v, want the new text and still paused", got)
 	}
 
+	// Save wakes the paused desktop, writes the text into it, checkpoints it and pauses it again.
 	path := filepath.Join(t.TempDir(), "titled.checkpoint")
 	if err := m.Save(ctx, d.Name, path, ""); err != nil {
 		t.Fatal(err)
