@@ -3,6 +3,39 @@
 Notable changes to adf, newest first. Downloads for each release are on
 [GitHub Releases](https://github.com/CodeGeek04/agent-desktop-fleet/releases).
 
+## v0.2.1 (2026-12-21)
+
+Give each desktop a title and a description for people, and let adf pick its ID.
+
+### Added
+
+- **Titles and descriptions.** A desktop can have a title, such as "Checkout test, user 2" (one
+  line, at most 80 characters), and a description (at most 300). Titles may repeat; the name stays
+  the desktop's unique ID, which every tool uses. Give them with `title` and `description` in the
+  MCP tool `create_desktop`, `--title` and `--description` on `adf create`, or the console's create
+  form.
+- **Change them at any time,** without waking the desktop: the new MCP tool `edit_desktop`,
+  `adf edit NAME --title T --description D` (an empty value removes one), or Edit in the console,
+  which uses a new `PATCH /api/desktops/NAME` endpoint.
+- **Automatic IDs.** Leave out the name and adf picks a free ID such as `d-7f3a2c1b`:
+  `create_desktop` without `name`, `adf create` with no names, or the console's create form with
+  the ID left empty. The reply, the output or the console states the ID.
+- Titles and descriptions show in `list_desktops` (as `title` and `description`), in a TITLE
+  column at the end of `adf ls`, and in the console, where each desktop shows its title, its ID
+  smaller and its description as a muted line.
+
+### Changed
+
+- Save and restore keep a desktop's title and description: `adf save` writes them into the
+  desktop as `/etc/adf-meta.json` just before the checkpoint, and `adf restore` reads them back. A
+  copy saved by an older adf restores with no title.
+- `adf restore` picks an ID when the file name is taken (a second copy) or is not a valid ID,
+  instead of failing. `--name` still chooses one.
+- The MCP server instructions and the adf skill tell agents to give each desktop a title and leave
+  out the name, and the action tools describe `desktop` as the ID that `create_desktop` returned.
+- After upgrading, restart running `adf mcp` and `adf console` processes to get `edit_desktop` and
+  the console's new fields.
+
 ## v0.2.0 (2026-12-20)
 
 Pick the OS of each desktop, and let a program on your computer follow what a desktop's browser

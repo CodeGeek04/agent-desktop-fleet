@@ -10,9 +10,10 @@ agent the tools to use them over MCP, and puts every screen on one live console 
 in. adf is infrastructure only: desktop lifecycle, computer-use tools and a console. Bring your
 own agent.
 
-> **What's new in v0.2.0:** pick the OS of each desktop (Debian with Firefox, or Ubuntu 26.04 with
-> Google Chrome), let a recorder on your computer follow a desktop's Firefox over WebDriver BiDi,
-> and keep a recorder's screenshots out of the console feed. See the [changelog](CHANGELOG.md).
+> **What's new in v0.2.1:** give each desktop a [title and a description](#titles-and-ids) that
+> people see in the console, and let adf pick its ID. v0.2.0 added the choice of OS (Debian with
+> Firefox, or Ubuntu 26.04 with Google Chrome) and browser control for recorders. See the
+> [changelog](CHANGELOG.md).
 
 - **Many desktops in parallel.** Each desktop is a [smolvm](https://github.com/smol-machines/smolvm)
   microVM with a 1280x800 screen, copied from a running template: it starts in about a second,
@@ -66,6 +67,7 @@ adf doctor                    # checks smolvm and hardware virtualization
 adf init                      # gets the Debian template ready (downloads a prebuilt image once)
 adf create a b                # two Debian desktops with Firefox
 adf create shop --os ubuntu   # an Ubuntu desktop with Google Chrome; adf os lists the choices
+adf edit shop --title "Checkout test, user 2"   # a title for people; the name stays its ID
 adf key a ctrl+l && adf type a "example.com" && adf key a Return
 adf screenshot a              # writes a.png
 adf console                   # watch them all live in your browser
@@ -101,6 +103,26 @@ lists the choices with the state of each template, and `adf ls` shows each deskt
 - **Browser control** (see below) works only on Debian, with Firefox, for now.
 - **After upgrading adf**, restart running `adf mcp`, `adf console` and `adf cua-server`
   processes: older ones wait for a Firefox window when they wake a stopped Ubuntu desktop.
+
+## Titles and IDs
+
+A desktop's name is its ID (such as `a`, `shop` or `d-7f3a2c1b`): unique, fixed, and what every
+command and tool uses. Leave it out and adf picks a free one and prints it. A desktop can also have
+a title and a description, free text for people that the console, `adf ls` and `list_desktops`
+show.
+
+```sh
+adf create --title "Checkout test, user 2"           # prints the ID adf picked, such as d-7f3a2c1b
+adf edit d-7f3a2c1b --description "Pays with the test card"
+adf edit d-7f3a2c1b --title ""                       # an empty value removes it
+```
+
+- A title is one line of at most 80 characters, a description at most 300. Titles may repeat.
+- They change in any state without waking the desktop: `adf edit`, the MCP tool `edit_desktop`, or
+  Edit in the console.
+- Agents give them too: `create_desktop` takes `title` and `description`, and without `name` its
+  reply states the ID it picked.
+- Save and restore keep them (see below).
 
 ## Use with your coding agent
 
@@ -140,10 +162,12 @@ Then add the MCP server (`adf skill install` prints the right command for each a
 
 Without the skill, agents still get short guidance from the server's own MCP instructions.
 
-`adf mcp` serves these tools: `create_desktop`, `list_desktops`, `delete_desktop`,
-`start_desktop`, `pause_desktop`, `fleet_status`, `screenshot`, `click`, `move_mouse`, `drag`,
-`scroll`, `type_text`, `press_key`, `cursor_position` and `run_command`. Actions return a
-screenshot of the result by default, and an action on a paused or stopped desktop wakes it.
+`adf mcp` serves these tools: `create_desktop`, `list_desktops`, `edit_desktop`,
+`delete_desktop`, `start_desktop`, `pause_desktop`, `fleet_status`, `screenshot`, `click`,
+`move_mouse`, `drag`, `scroll`, `type_text`, `press_key`, `cursor_position` and `run_command`.
+`create_desktop` takes an optional `title` and `description` and, without `name`, picks the
+desktop's ID; `edit_desktop` changes the title and description later. Actions return a screenshot
+of the result by default, and an action on a paused or stopped desktop wakes it.
 Remote clients can use streamable HTTP with a bearer token:
 
 ```sh
@@ -211,10 +235,11 @@ recorded is not paused for being idle.
 adf console
 ```
 
-Opens a local page with every desktop live, its OS, CPU and memory, and the latest agent action.
-A desktop's border turns amber while an agent acts on it. Click a desktop to watch it closely,
-follow its activity feed, or press "Take control" to use your own mouse and keyboard on it. You
-can also create desktops there and pick their OS. Agent actions from every `adf mcp` process (for
+Opens a local page with every desktop live, its title (with its ID smaller) and description, its
+OS, CPU and memory, and the latest agent action. A desktop's border turns amber while an agent acts
+on it. Click a desktop to watch it closely, follow its activity feed, or press "Take control" to
+use your own mouse and keyboard on it. You can also create desktops there, with a title,
+description, OS and an optional ID, and change a desktop's title and description with Edit. Agent actions from every `adf mcp` process (for
 example, each Claude Code session) and every `adf` command run in a terminal (marked CLI) show up
 as they happen. The page is served on 127.0.0.1 only, and the link it prints carries a one-time
 token.
@@ -228,9 +253,11 @@ adf restore shop.checkpoint    # continues where it was saved, here or on anothe
 ```
 
 A saved desktop is a single file you can keep, copy or move. `adf restore` continues it with the
-same windows, programs, memory and OS, on any computer with adf and the same CPU type (a copy from
-an Apple silicon Mac also restores on arm64 Linux, but not the other way round, and not between
-arm64 and x86_64). Add `--name` to restore one copy more than once.
+same windows, programs, memory, OS, title and description, on any computer with adf and the same
+CPU type (a copy from an Apple silicon Mac also restores on arm64 Linux, but not the other way
+round, and not between arm64 and x86_64). The restored desktop is named after the file; when that
+name is taken (a second copy) or is not a valid ID, adf picks an ID and prints it, and `--name`
+chooses one. A copy saved by an adf older than v0.2.1 restores with no title.
 
 Saving a running desktop pauses it for about half a second; a paused or stopped desktop is woken
 for the save and put back as it was. On an Apple M5 a copy is about 700 to 800 MB and takes 2 to
