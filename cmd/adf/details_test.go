@@ -218,20 +218,24 @@ func TestRestoreNamesTheDesktopAfterTheFile(t *testing.T) {
 func TestRestorePicksAnIDWhenTheFileNameCannotBeOne(t *testing.T) {
 	for _, tc := range []struct {
 		file  string
-		taken bool
+		taken string // by a desktop, or by a machine that is not one
 	}{
-		{"My Shop.checkpoint", false}, // not a valid ID
-		{"shop.checkpoint", true},     // shop is taken: a second copy
+		{"My Shop.checkpoint", ""},     // not a valid ID
+		{"shop.checkpoint", "desktop"}, // shop is taken: a second copy
+		{"shop.checkpoint", "machine"}, // adf-shop is a smolvm machine that is not a desktop
 	} {
 		rt := fleettest.New()
-		if tc.taken {
+		switch tc.taken {
+		case "desktop":
 			desktop(rt, "shop", "running", nil)
+		case "machine":
+			rt.Machines["adf-shop"] = &smolvm.Machine{Name: "adf-shop", State: "stopped"}
 		}
 		a, ev := testApp(rt)
 		out, err := runIn(t, saveCommands(a), "restore", checkpointFile(t, tc.file))
 		m := restoredLine.FindStringSubmatch(out)
 		if err != nil || m == nil || !regexp.MustCompile(`^d-[0-9a-f]{8}$`).MatchString(m[1]) {
-			t.Fatalf("%s: out = %q, err = %v, want an automatic ID", tc.file, out, err)
+			t.Fatalf("%s taken by %q: out = %q, err = %v, want an automatic ID", tc.file, tc.taken, out, err)
 		}
 		if len(ev.list) != 1 || ev.list[0].Desktop != m[1] {
 			t.Fatalf("%s: events = %+v", tc.file, ev.list)

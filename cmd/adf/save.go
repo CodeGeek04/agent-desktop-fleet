@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -118,8 +119,14 @@ picks an ID such as d-7f3a2c1b and prints it.`,
 			}
 			begin := time.Now()
 			var d fleet.Desktop
+			fromFile := as == "" && name != ""
 			if err := a.recordTo(&name, "restore_desktop", path, func() (err error) {
 				d, err = a.fleet.Restore(cmd.Context(), path, name)
+				if fromFile && errors.Is(err, fleet.ErrExists) {
+					// A machine that is not a desktop, or one made since the check, has the
+					// file's name: it was only a default, so take an automatic ID instead.
+					d, err = a.fleet.Restore(cmd.Context(), path, "")
+				}
 				if err == nil {
 					name = d.Name
 				}
