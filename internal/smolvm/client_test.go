@@ -100,6 +100,12 @@ func TestLifecycleArgs(t *testing.T) {
 		{"set labels", func(c *Client) error {
 			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.os": "ubuntu", "adf.used": "7"})
 		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.os=ubuntu", "--label", "adf.used=7"}},
+		{"set labels keeps the value verbatim", func(c *Client) error {
+			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.title": "Checkout, user=2 \u00e9\U0001F600"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=Checkout, user=2 \u00e9\U0001F600"}},
+		{"remove labels", func(c *Client) error {
+			return c.RemoveLabels(ctx, "adf-b", []string{"adf.title", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--remove-label", "adf.description", "--remove-label", "adf.title"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },
@@ -214,6 +220,16 @@ func TestListParsesPortMappings(t *testing.T) {
 func TestSetLabelsWithNoLabelsRunsNothing(t *testing.T) {
 	f := &runner.Fake{}
 	if err := New("smolvm", f).SetLabels(ctx, "adf-a", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %q, want no command", f.Calls)
+	}
+}
+
+func TestRemoveLabelsWithNoKeysRunsNothing(t *testing.T) {
+	f := &runner.Fake{}
+	if err := New("smolvm", f).RemoveLabels(ctx, "adf-a", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.Calls) != 0 {

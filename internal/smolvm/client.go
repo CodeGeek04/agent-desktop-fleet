@@ -193,6 +193,22 @@ func (c *Client) SetLabels(ctx context.Context, name string, labels map[string]s
 	return err
 }
 
+// RemoveLabels removes labels from a machine, in a stable order. Like SetLabels, it works while
+// the machine runs.
+func (c *Client) RemoveLabels(ctx context.Context, name string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	sorted := append([]string(nil), keys...)
+	sort.Strings(sorted)
+	args := []string{"--name", name}
+	for _, k := range sorted {
+		args = append(args, "--remove-label", k)
+	}
+	_, err := c.machine(ctx, nil, "update", args...)
+	return err
+}
+
 // Delete removes a machine. cascade also removes children branched from it.
 func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 	args := []string{"--name", name, "--force"}
