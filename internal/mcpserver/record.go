@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 )
 
@@ -42,11 +43,16 @@ func (t *tools) quietMark(desktop string, now time.Time) bool {
 func recordedUnless[In, Out any](t *tools, action string, desktop func(In) string, detail func(In) string, quiet func(In) bool, h mcp.ToolHandlerFor[In, Out]) mcp.ToolHandlerFor[In, Out] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		start := time.Now()
-		res, out, err := h(ctx, req, in)
+		var picked string
+		res, out, err := h(context.WithValue(ctx, activityDesktopKey{}, &picked), req, in)
 		if t.opts.Activity == nil {
 			return res, out, err
 		}
-		e := activity.Event{Time: start, Desktop: desktop(in), Source: activity.SourceAgent, Action: action,
+		name := desktop(in)
+		if picked != "" {
+			name = picked
+		}
+		e := activity.Event{Time: start, Desktop: name, Source: activity.SourceAgent, Action: action,
 			OK: err == nil, DurationMS: time.Since(start).Milliseconds()}
 		if quiet != nil && quiet(in) {
 			if !t.quietMark(e.Desktop, start) {
@@ -67,6 +73,16 @@ func recordedUnless[In, Out any](t *tools, action string, desktop func(In) strin
 	}
 }
 
+type activityDesktopKey struct{}
+
+// setActivityDesktop tells the activity log which desktop a call acted on when its input does
+// not say, such as create_desktop without a name. It does nothing outside a recorded call.
+func setActivityDesktop(ctx context.Context, name string) {
+	if p, ok := ctx.Value(activityDesktopKey{}).(*string); ok {
+		*p = name
+	}
+}
+
 func point(x, y int) string { return fmt.Sprintf("(%d, %d)", x, y) }
 
 func nameOf(in nameIn) string { return in.Name }
@@ -74,6 +90,12 @@ func nameOf(in nameIn) string { return in.Name }
 func quietScreenshot(in screenshotIn) bool { return in.Quiet }
 
 func createName(in createIn) string { return in.Name }
+
+func editName(in editIn) string { return in.Desktop }
+
+func editDetail(in editIn) string {
+	return fleet.EditOptions{Title: in.Title, Description: in.Description}.Summary()
+}
 
 // createDetail records the desktop's catalog entry, and browser control when it was asked for.
 func createDetail(in createIn) string {

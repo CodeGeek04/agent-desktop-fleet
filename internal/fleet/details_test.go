@@ -528,3 +528,20 @@ func TestRestoreWithoutANamePicksAnID(t *testing.T) {
 		t.Fatalf("calls = %q", got)
 	}
 }
+
+func TestEditOptionsSummary(t *testing.T) {
+	for _, tc := range []struct {
+		e    EditOptions
+		want string
+	}{
+		{EditOptions{Title: ptr(" Shop ")}, `title "Shop"`},
+		{EditOptions{Title: ptr("")}, "title cleared"},
+		{EditOptions{Description: ptr("x")}, "description set"},
+		{EditOptions{Title: ptr(strings.Repeat("a", 50)), Description: ptr(" ")}, `title "` + strings.Repeat("a", 40) + `...", description cleared`},
+		{EditOptions{}, ""},
+	} {
+		if got := tc.e.Summary(); got != tc.want {
+			t.Errorf("Summary(%+v) = %q, want %q", tc.e, got, tc.want)
+		}
+	}
+}

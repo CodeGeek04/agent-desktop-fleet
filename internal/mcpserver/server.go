@@ -57,11 +57,13 @@ func New(f *fleet.Manager, opts Options) *mcp.Server {
 // computer, run desktops in parallel, let a human take over, and clean up afterwards.
 func instructions() string {
 	return fmt.Sprintf("Sandboxed Linux desktops (%dx%d) for computer use, in these environments (create_desktop's os): %s. Each desktop is an isolated "+
-		"microVM and create_desktop usually takes about a second. Then use the action tools with the same desktop name; "+
+		"microVM and create_desktop usually takes about a second. Give each desktop a title saying what it is for "+
+		"(people see it in the adf console; edit_desktop changes it) and leave out name: create_desktop then picks a desktop ID "+
+		"such as d-7f3a2c1b and states it. Use that ID with the action tools and every other tool; "+
 		"coordinates are pixels from the top-left corner and each action returns a screenshot.\n"+
 		"Before creating several desktops, call fleet_status and stay within the room it reports. "+
 		"Give each independent part of a task its own desktop, and if you can run subagents in parallel, "+
-		"run one per desktop, each told its desktop name and to use only that desktop.\n"+
+		"run one per desktop, each told its desktop ID and to use only that desktop.\n"+
 		"For logins, captchas, payments or anything irreversible, ask the user to take over in the adf console "+
 		"(adf console, at http://127.0.0.1:7300 by default) and wait for them with screenshot wait_seconds.\n"+
 		"When the task is done, delete the desktops you created unless the user wants to keep them. "+

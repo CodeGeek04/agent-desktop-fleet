@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -60,6 +61,31 @@ func cleanText(what, s string, limit int) (string, error) {
 type EditOptions struct {
 	Title       *string
 	Description *string
+}
+
+// Summary describes an edit for the activity log, such as `title "Shop", description cleared`.
+// Only the start of a long title is kept, and never the description, which can be long.
+func (e EditOptions) Summary() string {
+	var parts []string
+	if e.Title != nil {
+		t := strings.TrimSpace(*e.Title)
+		if r := []rune(t); len(r) > 40 {
+			t = string(r[:40]) + "..."
+		}
+		if t == "" {
+			parts = append(parts, "title cleared")
+		} else {
+			parts = append(parts, "title "+strconv.Quote(t))
+		}
+	}
+	if e.Description != nil {
+		if strings.TrimSpace(*e.Description) == "" {
+			parts = append(parts, "description cleared")
+		} else {
+			parts = append(parts, "description set")
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Edit changes a desktop's title and description, and returns the desktop as it is afterwards.
