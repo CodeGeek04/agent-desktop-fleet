@@ -568,11 +568,11 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 
 // restoredOS reads a restored desktop's catalog entry from /etc/adf-os. smolvm checkpoints do
 // not keep labels, so the guest is the only record. The Debian image never writes the file,
-// so a missing or empty one means Debian.
+// so a missing or empty one means Debian. An OS name is a few bytes, so 64 is plenty.
 func (m *Manager) restoredOS(ctx context.Context, machine string) (image.OS, error) {
-	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", "cat /etc/adf-os 2>/dev/null || true")
+	out, err := m.readGuestFile(ctx, machine, "/etc/adf-os", 64)
 	if err != nil {
-		return image.OS{}, fmt.Errorf("read /etc/adf-os: %w", err)
+		return image.OS{}, err
 	}
 	name := strings.TrimSpace(string(out))
 	if name == "" {

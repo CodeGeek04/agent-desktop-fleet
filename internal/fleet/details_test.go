@@ -2,13 +2,16 @@ package fleet
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
@@ -323,7 +326,8 @@ func TestEditReportsALabelFailure(t *testing.T) {
 
 const (
 	writeMetaCall = "exec adf-a sh -c cat > /etc/adf-meta.json.new && mv -f /etc/adf-meta.json.new /etc/adf-meta.json"
-	readMetaCall  = "sh -c head -c 16384 /etc/adf-meta.json 2>/dev/null || true"
+	readOSCall    = "sh -c [ -f /etc/adf-os ] && head -c 64 /etc/adf-os || true"
+	readMetaCall  = "sh -c [ -f /etc/adf-meta.json ] && head -c 16384 /etc/adf-meta.json || true"
 )
 
 // metaWrites records what Save writes into the guest's /etc/adf-meta.json; fail makes the write fail.
@@ -514,7 +518,7 @@ func TestRestoreBringsBackTheTitleAndDescription(t *testing.T) {
 	want := []string{
 		"restore adf-b from /s/a.checkpoint adf.role=desktop",
 		"start adf-b branchable=false",
-		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
+		"exec adf-b " + readOSCall,
 		"exec adf-b " + readMetaCall,
 		"label adf-b adf.description=Buys a backpack,adf.title=Shop, v=2 \u00e9",
 		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
@@ -579,6 +583,65 @@ func TestRestoreSalvagesWhatTheGuestWrote(t *testing.T) {
 		labels := rt.Machines["adf-b"].Labels
 		if labels[LabelTitle] != tc.title || labels[LabelDescription] != tc.description {
 			t.Errorf("file %.40q: labels = %v", tc.file, labels)
+		}
+	}
+}
+
+func TestRestoreDropsATitleFileLargerThanItAskedFor(t *testing.T) {
+	rt := fleettest.New()
+	// head -c never prints more than asked, so a guest that does has changed its tools.
+	huge := `{"title":"` + strings.Repeat("x", 20000) + `"}`
+	guestSays(rt, map[string]*string{"/etc/adf-meta.json": &huge})
+	m := testManager(rt)
+	var log bytes.Buffer
+	m.Log = &log
+	d, err := m.Restore(ctx, "/s/a.checkpoint", "b")
+	if err != nil || d.Title != "" {
+		t.Fatalf("desktop = %+v, err = %v; want it restored without a title", d, err)
+	}
+	if !strings.Contains(log.String(), "16384") {
+		t.Fatalf("log = %q, want a warning naming the limit", log.String())
+	}
+}
+
+func TestRestoreRefusesAnOSFileLargerThanItAskedFor(t *testing.T) {
+	rt := fleettest.New()
+	guestSays(rt, map[string]*string{"/etc/adf-os": ptr("ubuntu" + strings.Repeat(" ", 100))})
+	if _, err := testManager(rt).Restore(ctx, "/s/a.checkpoint", "b"); err == nil || !strings.Contains(err.Error(), "/etc/adf-os") {
+		t.Fatalf("err = %v, want an error about /etc/adf-os", err)
+	}
+	if _, ok := rt.Machines["adf-b"]; ok {
+		t.Fatal("a failed restore must leave nothing behind")
+	}
+}
+
+// deadlineRuntime notes how long each Exec had before its context's deadline.
+type deadlineRuntime struct {
+	*fleettest.Fake
+	mu   sync.Mutex
+	left map[string]time.Duration // by command line; absent means no deadline
+}
+
+func (d *deadlineRuntime) Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
+	if dl, ok := ctx.Deadline(); ok {
+		d.mu.Lock()
+		d.left[strings.Join(argv, " ")] = time.Until(dl)
+		d.mu.Unlock()
+	}
+	return d.Fake.Exec(ctx, name, stdin, argv...)
+}
+
+func TestRestoreReadsTheGuestFilesWithATimeout(t *testing.T) {
+	rt := &deadlineRuntime{Fake: fleettest.New(), left: map[string]time.Duration{}}
+	m := NewManager(rt, nil)
+	m.Poll, m.Settle, m.ReadyTimeout = time.Millisecond, 0, time.Second
+	if _, err := m.Restore(ctx, "/s/a.checkpoint", "b"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []string{readOSCall, readMetaCall} {
+		left, ok := rt.left[call]
+		if !ok || left > 10*time.Second || left < 5*time.Second {
+			t.Errorf("%s: %v before the deadline (set %v), want about 10s", call, left, ok)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -185,11 +186,31 @@ func (m *Manager) writeMeta(ctx context.Context, mc smolvm.Machine) error {
 	return err
 }
 
+// guestReadTimeout bounds each read of a file inside a restored desktop.
+const guestReadTimeout = 10 * time.Second
+
+// readGuestFile reads at most limit bytes of the regular file path inside machine. A missing
+// file reads as empty. The guest controls the file and the tools that read it, so this gives
+// up after guestReadTimeout, never reads a device or a pipe, and refuses more than limit bytes
+// rather than trusting them. path is one of this package's constants, never user text.
+func (m *Manager) readGuestFile(ctx context.Context, machine, path string, limit int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, guestReadTimeout)
+	defer cancel()
+	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", fmt.Sprintf("[ -f %[1]s ] && head -c %[2]d %[1]s || true", path, limit))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(out) > limit {
+		return nil, fmt.Errorf("read %s: it gave more than the %d bytes asked for", path, limit)
+	}
+	return out, nil
+}
+
 // restoredMeta reads the title and description Save wrote into a restored desktop. A copy from
 // an older adf has no file, and the guest could have written anything, so it never fails: what
 // cannot be read is dropped, text that is too long is cut, and text that is not one line is dropped.
 func (m *Manager) restoredMeta(ctx context.Context, name, machine string) guestMeta {
-	out, err := m.RT.Exec(ctx, machine, nil, "sh", "-c", fmt.Sprintf("head -c %d %s 2>/dev/null || true", maxMetaRead, metaFile))
+	out, err := m.readGuestFile(ctx, machine, metaFile, maxMetaRead)
 	if err != nil {
 		m.logf(ctx, "could not read the title and description of %q (%v); restoring it without them", name, err)
 		return guestMeta{}

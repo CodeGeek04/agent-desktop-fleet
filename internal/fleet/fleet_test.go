@@ -856,8 +856,8 @@ func TestRestoreCreatesAndStartsADesktop(t *testing.T) {
 	want := []string{
 		"restore adf-b from /s/a.checkpoint adf.role=desktop",
 		"start adf-b branchable=false",
-		"exec adf-b sh -c cat /etc/adf-os 2>/dev/null || true",
-		"exec adf-b sh -c head -c 16384 /etc/adf-meta.json 2>/dev/null || true",
+		"exec adf-b " + readOSCall,
+		"exec adf-b " + readMetaCall,
 		"exec adf-b env DISPLAY=" + image.Display + " xdotool search --onlyvisible --class firefox",
 	}
 	if got := rt.Calls(); !reflect.DeepEqual(got, want) {
