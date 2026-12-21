@@ -545,3 +545,30 @@ func TestEditOptionsSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreGoesAheadWhenTheTitleCannotBeLabelled(t *testing.T) {
+	rt := fleettest.New()
+	guestSays(rt, map[string]*string{"/etc/adf-os": ptr("ubuntu"), "/etc/adf-meta.json": ptr(`{"title":"Shop","description":"d"}`)})
+	rt.SetLabelsFunc = func(_ string, labels map[string]string) error {
+		if _, ok := labels[LabelTitle]; ok {
+			return errors.New("label refused")
+		}
+		return nil
+	}
+	m := testManager(rt)
+	var log bytes.Buffer
+	m.Log = &log
+	d, err := m.Restore(ctx, "/s/u.checkpoint", "u")
+	if err != nil {
+		t.Fatalf("err = %v, want the restore to go ahead without the title", err)
+	}
+	if d.Title != "" || d.Description != "" || d.OS != "ubuntu" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	if l := rt.Machines["adf-u"].Labels; l[LabelOS] != "ubuntu" || l[LabelTitle] != "" {
+		t.Fatalf("labels = %v, want the OS and no title", l)
+	}
+	if !strings.Contains(log.String(), "label refused") {
+		t.Fatalf("log = %q, want the cause", log.String())
+	}
+}

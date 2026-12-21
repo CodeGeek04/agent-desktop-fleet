@@ -547,6 +547,14 @@ func (m *Manager) Restore(ctx context.Context, path, name string) (Desktop, erro
 			labels[LabelDescription] = meta.Description
 		}
 		err = m.RT.SetLabels(ctx, machine, labels)
+		if err != nil && meta != (guestMeta{}) {
+			// The title is the guest's text: losing it is better than losing the restore.
+			m.logf(ctx, "could not label %q with its title and description (%v); restoring it without them", name, err)
+			meta = guestMeta{}
+			delete(labels, LabelTitle)
+			delete(labels, LabelDescription)
+			err = m.RT.SetLabels(ctx, machine, labels)
+		}
 	}
 	if err != nil {
 		cleanup()
