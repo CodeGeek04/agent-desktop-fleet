@@ -158,13 +158,25 @@ The first desktop of an OS builds that OS's template, which takes a few minutes;
 			if err != nil {
 				return err
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+			// Every row ends its OS cell with a tab, so a row without a title still lines up: tabwriter
+			// only aligns cells that end in a tab. The padding left after an empty title is trimmed.
+			var table strings.Builder
+			w := tabwriter.NewWriter(&table, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "NAME\tSTATE\tOS\tTITLE")
 			for _, d := range ds {
 				// The title goes last: it may hold spaces, and the columns before it keep their place.
-				fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%s\t%s\t%s\t%s", d.Name, d.State, d.OS, cell(d.Title, 40)), "\t"))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.State, d.OS, cell(d.Title, 40))
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			for _, line := range strings.SplitAfter(table.String(), "\n") {
+				if line != "" {
+					fmt.Fprintln(out, strings.TrimRight(line, " \n"))
+				}
+			}
+			return nil
 		},
 	}
 
