@@ -243,6 +243,26 @@ func TestListReadsTitleAndDescriptionLabels(t *testing.T) {
 	}
 }
 
+func TestListMakesLabelsSetOutsideAdfSafeToShow(t *testing.T) {
+	// smolvm's own CLI takes any label value, so a title may break every rule adf checks.
+	rt := fleettest.New()
+	rt.Machines["adf-a"] = &smolvm.Machine{Name: "adf-a", State: "running", Labels: map[string]string{
+		LabelRole:        RoleDesktop,
+		LabelTitle:       " invoice\u202efdp.exe\nnext\U000E0041 \U0001F468\u200d\U0001F469 ",
+		LabelDescription: strings.Repeat("\u00e9", MaxDescription+40),
+	}}
+	ds, err := testManager(rt).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ds[0].Title, "invoice fdp.exe next  \U0001F468\u200d\U0001F469"; got != want {
+		t.Errorf("title = %+q, want %+q", got, want)
+	}
+	if got := ds[0].Description; got != strings.Repeat("\u00e9", MaxDescription) {
+		t.Errorf("description has %d characters, want it cut to %d", utf8.RuneCountInString(got), MaxDescription)
+	}
+}
+
 func ptr(s string) *string { return &s }
 
 // titledDesktop adds a desktop in state with a title and description.

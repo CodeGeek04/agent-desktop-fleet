@@ -328,7 +328,7 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 // desktopOf describes a desktop's machine.
 func desktopOf(mc smolvm.Machine) Desktop {
 	return Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State, OS: labeledOS(mc),
-		BrowserPort: browserPort(mc), Title: mc.Labels[LabelTitle], Description: mc.Labels[LabelDescription]}
+		BrowserPort: browserPort(mc), Title: shown(mc.Labels[LabelTitle], MaxTitle), Description: shown(mc.Labels[LabelDescription], MaxDescription)}
 }
 
 // errNoDesktop is the error for a name that is not a desktop a client may act on.

@@ -248,6 +248,24 @@ func (m *Manager) restoredMeta(ctx context.Context, name, machine string) guestM
 	return guestMeta{Title: text("title", MaxTitle), Description: text("description", MaxDescription)}
 }
 
+// shown makes a title or description label safe to show to people and agents. adf only stores
+// text that follows the rules, but smolvm's own CLI stores any label, so characters a title may
+// not hold become spaces and text longer than limit characters is cut.
+func shown(s string, limit int) string {
+	s = strings.ToValidUTF8(s, " ")
+	s = strings.Map(func(r rune) rune {
+		if RefusedInText(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > limit {
+		s = strings.TrimSpace(string(r[:limit]))
+	}
+	return s
+}
+
 // salvage makes text read from a guest fit the rules: it is cut to limit characters, and
 // dropped when it is still not a single line of valid text.
 func salvage(s string, limit int) string {
