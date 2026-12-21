@@ -16,7 +16,7 @@ const isMac = /Mac/.test(navigator.platform);
 
 const state = {
   desktops: [],
-  pending: new Set(), // names being created
+  pending: new Map(), // key -> {typed, title, description} of a desktop being created; the key is its typed ID or "new:N"
   busy: new Map(), // name -> label of a running action, such as "Pausing"
   status: null,
   events: [],
@@ -90,6 +90,10 @@ const byAgent = (e) => e.source !== "console";
 const SOURCE_NAMES = { console: "You", cua: "Cua agent", cli: "CLI" };
 const who = (e) => SOURCE_NAMES[e.source] || "Agent";
 const desktop = (name) => state.desktops.find((d) => d.name === name);
+// People see a desktop's title first; its ID is what tools and URLs use. A desktop being created
+// without a typed ID has no ID yet.
+const label = (d) => d.title || (d.pending && !d.typed ? "New desktop" : d.name);
+const showsID = (d) => Boolean(d.title) && !(d.pending && !d.typed);
 const recent = (e, ms) => Boolean(e) && Date.now() - Date.parse(e.time) < ms;
 
 // What a person should know first about a desktop.
@@ -212,8 +216,16 @@ const observer = new IntersectionObserver((entries) => {
 
 function wallList() {
   const list = [...state.desktops];
-  for (const name of state.pending) if (!desktop(name)) list.push({ name, state: "creating" });
+  for (const [key, p] of state.pending) {
+    if (!desktop(key)) list.push({ name: key, state: "creating", pending: true, typed: p.typed, title: p.title, description: p.description });
+  }
   return list;
+}
+
+// pendingDesktop is the placeholder of a desktop being created, or null.
+function pendingDesktop(key) {
+  const p = state.pending.get(key);
+  return p ? { name: key, state: "creating", pending: true, typed: p.typed, title: p.title, description: p.description } : null;
 }
 
 function matches(d, filter) {
@@ -230,16 +242,24 @@ function makeTile(name) {
   const node = $("tile-template").content.firstElementChild.cloneNode(true);
   const href = "#/d/" + enc(name);
   node.dataset.name = name;
-  const link = node.querySelector(".screen-link");
-  link.href = href;
-  link.setAttribute("aria-label", `Open ${name}`);
-  const nameLink = node.querySelector(".name");
-  nameLink.href = href;
-  nameLink.textContent = name;
-  node.querySelector("img").alt = `Screen of ${name}`;
+  node.querySelector(".screen-link").href = href;
+  node.querySelector(".name").href = href;
+  node.querySelector('[data-act="edit"]').addEventListener("click", () => openEdit(name));
   node.querySelector('[data-act="sleep"]').addEventListener("click", () => sleepOrWake(name));
   armDelete(node.querySelector('[data-act="delete"]'), name);
   return { el: node, visible: false, loop: new FrameLoop(node.querySelector("img"), name, thumbInterval) };
+}
+
+// renderNames shows a desktop's title and ID (or just the ID) and its description. User text goes
+// in only as textContent or attributes.
+function renderNames(nameNode, idNode, descNode, d) {
+  nameNode.textContent = label(d);
+  nameNode.title = d.title ? `${d.title} (ID ${d.name})` : "";
+  idNode.textContent = showsID(d) ? d.name : "";
+  idNode.hidden = !showsID(d);
+  descNode.textContent = d.description || "";
+  descNode.title = d.description || "";
+  descNode.hidden = !d.description;
 }
 
 function updateTile(tile, d) {
@@ -250,6 +270,10 @@ function updateTile(tile, d) {
   node.dataset.cond = c.key;
   node.querySelector(".lamp").dataset.state = c.lamp;
   node.querySelector(".state-text").textContent = c.text;
+  renderNames(node.querySelector(".name"), node.querySelector(".id"), node.querySelector(".desc"), d);
+  const called = showsID(d) ? `${d.title} (${d.name})` : label(d);
+  node.querySelector(".screen-link").setAttribute("aria-label", `Open ${called}`);
+  node.querySelector("img").alt = `Screen of ${called}`;
   const badge = node.querySelector(".os-badge");
   badge.textContent = d.os || "";
   badge.hidden = !d.os;
@@ -269,10 +293,11 @@ function updateTile(tile, d) {
   }
 
   const sleep = node.querySelector('[data-act="sleep"]');
-  const label = d.state === "running" ? sleepWord() : d.state === "paused" ? "Resume" : "Start";
-  sleep.textContent = state.busy.get(d.name) || label;
+  const verb = d.state === "running" ? sleepWord() : d.state === "paused" ? "Resume" : "Start";
+  sleep.textContent = state.busy.get(d.name) || verb;
   sleep.disabled = state.busy.has(d.name);
-  sleep.setAttribute("aria-label", `${label} ${d.name}`);
+  sleep.setAttribute("aria-label", `${verb} ${d.name}`);
+  node.querySelector('[data-act="edit"]').setAttribute("aria-label", `Edit the title and description of ${d.name}`);
   node.querySelector(".tile-actions").hidden = d.state === "creating";
 
   if (d.state !== "running") tile.loop.stop();
@@ -422,8 +447,12 @@ function countFrame() {
 
 function renderFocus() {
   if (!state.focus) return;
-  const d = desktop(state.focus) || (state.pending.has(state.focus) ? { name: state.focus, state: "creating" } : null);
+  const d = desktop(state.focus) || pendingDesktop(state.focus);
   const c = condition(d);
+  if (d) {
+    renderNames($("focus-name"), $("focus-id"), $("focus-desc"), d);
+    document.title = `${label(d)}: adf console`;
+  }
   $("focus-lamp").dataset.state = c.lamp;
   $("focus-state-text").textContent = c.text;
   renderMetrics($("focus-metrics"), d);
@@ -438,6 +467,7 @@ function renderFocus() {
   sleep.disabled = !d || d.state === "creating" || state.busy.has(state.focus);
   $("control-btn").disabled = !running;
   $("save-btn").disabled = !running;
+  $("edit-btn").disabled = !d || d.state === "creating";
   $("delete-btn").disabled = !d || d.state === "creating";
   if (!running && state.control) setControl(false);
 
@@ -496,6 +526,9 @@ function route() {
   }
   if (name) {
     $("focus-name").textContent = name;
+    $("focus-name").title = "";
+    $("focus-id").hidden = true;
+    $("focus-desc").hidden = true;
     document.title = `${name}: adf console`;
     $("focus-screen").removeAttribute("src");
     $("focus-screen").alt = `Live screen of ${name}`;
@@ -565,39 +598,97 @@ function armDelete(btn, nameOrFn) {
   });
 }
 
-function nextName() {
-  const taken = new Set([...state.desktops.map((d) => d.name), ...state.pending]);
-  for (let i = 1; ; i++) if (!taken.has(`desk-${i}`)) return `desk-${i}`;
-}
+let pendingSeq = 0;
 
 $("create-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const input = $("create-name");
-  const name = input.value.trim() || nextName();
-  if (state.pending.has(name) || desktop(name)) {
-    toast(`A desktop named ${name} already exists`, "error");
+  const fields = { name: $("create-name"), title: $("create-title"), description: $("create-description") };
+  const name = fields.name.value.trim();
+  const title = fields.title.value.trim();
+  const description = fields.description.value.trim();
+  if (name && (state.pending.has(name) || desktop(name))) {
+    toast(`A desktop with the ID ${name} already exists`, "error");
     return;
   }
-  input.value = "";
-  state.pending.add(name);
+  // Without a typed ID the server picks one, so the placeholder gets a key no ID can have.
+  const key = name || `new:${++pendingSeq}`;
+  for (const f of Object.values(fields)) f.value = "";
+  state.pending.set(key, { typed: Boolean(name), title, description });
   renderAll();
   const os = $("create-os").value || undefined;
+  const what = title || name || "a desktop";
   const tpl = ((state.status && state.status.templates) || []).find((t) => t.os === os);
   if (tpl && tpl.state === "missing") {
-    toast(`Creating ${name}. The first ${os} desktop builds its template, which takes a few minutes.`);
+    toast(`Creating ${what}. The first ${os} desktop builds its template, which takes a few minutes.`);
   } else if (tpl && tpl.state !== "running") {
-    toast(`Creating ${name}. The ${os} template starts first, which takes a few seconds.`);
+    toast(`Creating ${what}. The ${os} template starts first, which takes a few seconds.`);
   }
   try {
-    await api("/api/desktops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, os }) });
+    const body = { name: name || undefined, os, title: title || undefined, description: description || undefined };
+    const res = await api("/api/desktops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const made = await res.json();
+    if (!name) {
+      toast(`Created ${made.name}${title ? `: ${title}` : ""}`);
+      if (state.focus === key) location.hash = "#/d/" + enc(made.name);
+    }
     await refreshDesktops();
   } catch (err) {
     toast(err.message, "error");
+    // Give the text back, unless the person has started typing a new one.
+    if (!fields.name.value && !fields.title.value && !fields.description.value) {
+      fields.name.value = name;
+      fields.title.value = title;
+      fields.description.value = description;
+    }
   } finally {
-    state.pending.delete(name);
+    state.pending.delete(key);
     await Promise.all([refreshDesktops(), refreshStatus()]);
   }
 });
+
+// Editing a title and description, from a tile or the focused view.
+
+let editing = null;
+
+function openEdit(name) {
+  const d = desktop(name);
+  if (!d || $("edit-dialog").open) return;
+  editing = name;
+  $("edit-id").textContent = name;
+  $("edit-title").value = d.title || "";
+  $("edit-description").value = d.description || "";
+  $("edit-error").hidden = true;
+  $("edit-dialog").showModal();
+  $("edit-title").focus();
+}
+
+$("edit-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const name = editing;
+  if (!name) return;
+  const save = $("edit-save");
+  save.disabled = true;
+  $("edit-error").hidden = true;
+  try {
+    await api(`/api/desktops/${enc(name)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: $("edit-title").value, description: $("edit-description").value }),
+    });
+    $("edit-dialog").close();
+    toast(`Saved the title and description of ${name}`);
+    await refreshDesktops();
+  } catch (err) {
+    // Toasts sit under the dialog's backdrop, so the error shows in the dialog.
+    $("edit-error").textContent = err.message;
+    $("edit-error").hidden = false;
+  } finally {
+    save.disabled = false;
+  }
+});
+$("edit-cancel").addEventListener("click", () => $("edit-dialog").close());
+$("edit-dialog").addEventListener("close", () => { editing = null; });
+$("edit-btn").addEventListener("click", () => openEdit(state.focus));
 
 $("control-btn").addEventListener("click", () => setControl(!state.control));
 $("sleep-btn").addEventListener("click", () => sleepOrWake(state.focus));
@@ -746,7 +837,7 @@ $("send-form").addEventListener("submit", (ev) => {
 // Escape on the focused view goes back to the wall, unless keys are going to the desktop.
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || !state.focus) return;
-  if (ev.target.closest && ev.target.closest("input, textarea, #focus-monitor")) return;
+  if (ev.target.closest && ev.target.closest("input, textarea, dialog, #focus-monitor")) return;
   if (state.control) setControl(false);
   else location.hash = "#/";
 });
