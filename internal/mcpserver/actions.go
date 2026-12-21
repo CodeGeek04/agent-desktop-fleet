@@ -15,12 +15,13 @@ import (
 const maxWaitSeconds = 30
 
 type screenshotIn struct {
-	Desktop     string  `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop     string  `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	WaitSeconds float64 `json:"wait_seconds,omitempty" jsonschema:"seconds to wait before capturing, 0 to 30, for pages that are still loading"`
+	Quiet       bool    `json:"quiet,omitempty" jsonschema:"leave this screenshot out of the activity feed; for programs that take one every second, such as a recorder"`
 }
 
 type clickIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	X          int    `json:"x" jsonschema:"pixels from the left edge"`
 	Y          int    `json:"y" jsonschema:"pixels from the top edge"`
 	Button     string `json:"button,omitempty" jsonschema:"left (default), middle or right"`
@@ -29,14 +30,14 @@ type clickIn struct {
 }
 
 type pointIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	X          int    `json:"x" jsonschema:"pixels from the left edge"`
 	Y          int    `json:"y" jsonschema:"pixels from the top edge"`
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"return a screenshot after the action (default true)"`
 }
 
 type dragIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	FromX      int    `json:"from_x" jsonschema:"start, pixels from the left edge"`
 	FromY      int    `json:"from_y" jsonschema:"start, pixels from the top edge"`
 	ToX        int    `json:"to_x" jsonschema:"end, pixels from the left edge"`
@@ -45,7 +46,7 @@ type dragIn struct {
 }
 
 type scrollIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	X          int    `json:"x" jsonschema:"pixels from the left edge; the pointer moves here before scrolling"`
 	Y          int    `json:"y" jsonschema:"pixels from the top edge"`
 	Direction  string `json:"direction,omitempty" jsonschema:"up, down (default), left or right"`
@@ -54,19 +55,19 @@ type scrollIn struct {
 }
 
 type typeIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	Text       string `json:"text" jsonschema:"text to type into the focused window"`
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"return a screenshot after the action (default true)"`
 }
 
 type keyIn struct {
-	Desktop    string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop    string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	Keys       string `json:"keys" jsonschema:"xdotool key names or chords, such as Return, ctrl+l, ctrl+shift+t, Page_Down; separate several with spaces"`
 	Screenshot *bool  `json:"screenshot,omitempty" jsonschema:"return a screenshot after the action (default true)"`
 }
 
 type desktopIn struct {
-	Desktop string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 }
 
 type cursorOut struct {
@@ -79,7 +80,7 @@ func (t *tools) addActions(s *mcp.Server) {
 	act := &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(true)}
 
 	mcp.AddTool(s, &mcp.Tool{Name: "screenshot", Description: "Capture the desktop screen as a PNG. " + screen,
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}}, recorded(t, "screenshot", func(in screenshotIn) string { return in.Desktop }, screenshotDetail, t.screenshot))
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)}}, recordedUnless(t, "screenshot", func(in screenshotIn) string { return in.Desktop }, screenshotDetail, quietScreenshot, t.screenshot))
 	mcp.AddTool(s, &mcp.Tool{Name: "click", Description: "Move the pointer to a point and click. " + screen +
 		"Returns a screenshot afterwards unless screenshot is false.", Annotations: act}, recorded(t, "click", func(in clickIn) string { return in.Desktop }, clickDetail, t.click))
 	mcp.AddTool(s, &mcp.Tool{Name: "move_mouse", Description: "Move the pointer without clicking, for hover menus. " + screen,

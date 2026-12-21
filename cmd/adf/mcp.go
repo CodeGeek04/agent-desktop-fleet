@@ -37,20 +37,20 @@ func mcpCommand(a *app) *cobra.Command {
 				return err
 			}
 			opts := mcpserver.Options{Version: version, Settle: mcpserver.DefaultSettle}
-			log := activityLog()
-			if log != nil {
+			logPath := ""
+			if log := activityLog(); log != nil {
 				opts.Activity = log // assigned only when non-nil, so the interface is never a typed nil
+				logPath = log.Path
 			}
 			if isolated {
+				// No idle pauser: it acts on the whole fleet, not only this session's desktop.
 				return mcpserver.RunIsolated(cmd.Context(), a.fleet, opts, &mcp.StdioTransport{})
 			}
 			idle, err := idleFromEnv()
 			if err != nil {
 				return err
 			}
-			if log != nil {
-				go runIdlePauser(cmd.Context(), a.fleet, log.Path, idle)
-			}
+			go runIdlePauser(cmd.Context(), a.fleet, logPath, idle)
 			server := mcpserver.New(a.fleet, opts)
 			if httpAddr == "" {
 				return server.Run(cmd.Context(), &mcp.StdioTransport{})

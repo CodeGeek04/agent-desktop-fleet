@@ -15,7 +15,7 @@ import (
 const maxOutput = 64 * 1024
 
 type commandIn struct {
-	Desktop string `json:"desktop" jsonschema:"name of the desktop, as given to create_desktop"`
+	Desktop string `json:"desktop" jsonschema:"the desktop's ID, as create_desktop or list_desktops gave it"`
 	Command string `json:"command" jsonschema:"shell command, run with sh -c as root inside the desktop"`
 }
 

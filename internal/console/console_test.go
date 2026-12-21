@@ -39,7 +39,7 @@ func newRuntime() *fleettest.Fake {
 	rt.ExecFunc = func(_, _ string, argv []string) ([]byte, error) {
 		switch {
 		case argv[0] == "cat":
-			return []byte(image.Version), nil
+			return []byte(image.Debian.Version), nil
 		case isCapture(argv):
 			return testJPEG, nil
 		}
@@ -131,10 +131,25 @@ func TestStaticPageNeedsNoToken(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	_, ts := newServer(t, newRuntime(), Options{})
-	var out struct{ Template string }
+	var out struct {
+		Template  string
+		Templates []struct{ OS, State string }
+		Catalog   []struct{ Name, Summary string }
+		Default   string
+	}
 	decode(t, do(t, ts, "GET", "/api/status", "", true), &out)
 	if out.Template != "running" {
 		t.Fatalf("template = %q", out.Template)
+	}
+	if len(out.Templates) != 2 || out.Templates[0].OS != "debian" || out.Templates[0].State != "running" ||
+		out.Templates[1].OS != "ubuntu" || out.Templates[1].State != "missing" {
+		t.Fatalf("templates = %+v", out.Templates)
+	}
+	if out.Default != "debian" {
+		t.Fatalf("default = %q", out.Default)
+	}
+	if len(out.Catalog) != 2 || out.Catalog[0].Name != "debian" || out.Catalog[1].Name != "ubuntu" || out.Catalog[1].Summary == "" {
+		t.Fatalf("catalog = %+v", out.Catalog)
 	}
 }
 
@@ -220,8 +235,12 @@ func TestCreateDesktop(t *testing.T) {
 		t.Fatal("desktop b was not created")
 	}
 	ev := rec.all()
-	if len(ev) != 1 || ev[0].Action != "create_desktop" || ev[0].Source != activity.SourceConsole || !ev[0].OK {
+	if len(ev) != 1 || ev[0].Action != "create_desktop" || ev[0].Source != activity.SourceConsole || !ev[0].OK || ev[0].Detail != "debian" {
 		t.Fatalf("events = %+v", ev)
+	}
+	// A client that sends no os gets the default.
+	if m := rt.Machines["adf-b"]; m.Labels[fleet.LabelOS] != "debian" {
+		t.Fatalf("machine = %+v", m)
 	}
 }
 
@@ -239,6 +258,52 @@ func TestCreateErrors(t *testing.T) {
 	}
 	if res := do(t, ts, "POST", "/api/desktops", `not json`, true); res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad body: status = %d", res.StatusCode)
+	}
+}
+
+func TestCreateDesktopWithOS(t *testing.T) {
+	rt := newRuntime()
+	tpl := fleet.TemplateFor("ubuntu")
+	rt.Machines[tpl] = &smolvm.Machine{Name: tpl, State: "running", Branchable: true,
+		Labels: map[string]string{fleet.LabelRole: fleet.RoleTemplate, fleet.LabelOS: "ubuntu"}}
+	next := rt.ExecFunc
+	rt.ExecFunc = func(name, stdin string, argv []string) ([]byte, error) {
+		if name == tpl && argv[0] == "cat" {
+			return []byte(image.Ubuntu.Version), nil
+		}
+		return next(name, stdin, argv)
+	}
+	rec := &memRecorder{}
+	_, ts := newServer(t, rt, Options{Recorder: rec})
+	if res := do(t, ts, "POST", "/api/desktops", `{"name":"u","os":"ubuntu"}`, true); res.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if m := rt.Machines["adf-u"]; m == nil || m.Labels[fleet.LabelOS] != "ubuntu" {
+		t.Fatalf("machine = %+v", m)
+	}
+	if ev := rec.all(); len(ev) != 1 || ev[0].Detail != "ubuntu" {
+		t.Fatalf("events = %+v", ev)
+	}
+	var list struct{ Desktops []struct{ Name, OS string } }
+	decode(t, do(t, ts, "GET", "/api/desktops", "", true), &list)
+	got := map[string]string{}
+	for _, d := range list.Desktops {
+		got[d.Name] = d.OS
+	}
+	if got["a"] != "debian" || got["u"] != "ubuntu" {
+		t.Fatalf("OS by desktop = %v", got)
+	}
+	before := len(rt.Calls())
+	for _, body := range []string{`{"name":"w","os":"windows"}`, `{"name":"w","os":"Ubuntu"}`} {
+		if res := do(t, ts, "POST", "/api/desktops", body, true); res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d", body, res.StatusCode)
+		}
+	}
+	if n := len(rt.Calls()) - before; n != 0 {
+		t.Fatalf("an unknown os made runtime calls: %v", rt.Calls()[before:])
+	}
+	if ev := rec.all(); len(ev) != 1 {
+		t.Fatalf("an unknown os was recorded: %+v", ev)
 	}
 }
 
@@ -396,6 +461,35 @@ func TestActivityFeed(t *testing.T) {
 	}
 }
 
+func TestActivityFeedLeavesOutQuietEvents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activity.jsonl")
+	log := &activity.Log{Path: path}
+	log.Record(activity.Event{Desktop: "a", Action: "click", OK: true})
+	log.Record(activity.Event{Desktop: "a", Action: "screenshot", OK: true, Quiet: true})
+	_, ts := newServer(t, newRuntime(), Options{ActivityPath: path})
+	type feed struct {
+		Events []activity.Event
+		Cursor int64
+	}
+	var first feed
+	decode(t, do(t, ts, "GET", "/api/activity", "", true), &first)
+	if len(first.Events) != 1 || first.Events[0].Action != "click" {
+		t.Fatalf("first = %+v", first)
+	}
+	log.Record(activity.Event{Desktop: "a", Action: "screenshot", OK: true, Quiet: true})
+	log.Record(activity.Event{Desktop: "a", Action: "scroll", OK: true})
+	var next feed
+	decode(t, do(t, ts, "GET", "/api/activity?cursor=0", "", true), &next)
+	if len(next.Events) != 2 || next.Events[1].Action != "scroll" || next.Cursor == 0 {
+		t.Fatalf("next = %+v", next)
+	}
+	var tail feed
+	decode(t, do(t, ts, "GET", "/api/activity?cursor="+itoa(first.Cursor), "", true), &tail)
+	if len(tail.Events) != 1 || tail.Events[0].Action != "scroll" {
+		t.Fatalf("tail = %+v", tail)
+	}
+}
+
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 func TestPageAssetsAreServed(t *testing.T) {
@@ -495,5 +589,22 @@ func TestStatusReportsIdlePauseAndPath(t *testing.T) {
 	decode(t, do(t, ts, "GET", "/api/status", "", true), &out)
 	if out.IdlePauseSeconds != 600 || out.AdfPath != "/opt/adf/adf" {
 		t.Fatalf("status = %+v", out)
+	}
+}
+
+func TestPauseOfABrowserControlDesktopIs409(t *testing.T) {
+	rt := newRuntime()
+	rt.Machines["adf-a"].PortMappings = []smolvm.PortMapping{{Host: 49152, Guest: image.BrowserPort, Protocol: "tcp"}}
+	_, ts := newServer(t, rt, Options{})
+	res := do(t, ts, "POST", "/api/desktops/a/pause", "", true)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", res.StatusCode)
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	decode(t, res, &body)
+	if !strings.Contains(body.Error, "browser control") {
+		t.Fatalf("error = %q", body.Error)
 	}
 }

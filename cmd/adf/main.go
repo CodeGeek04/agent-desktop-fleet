@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 
 	"github.com/spf13/cobra"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
@@ -24,6 +26,7 @@ var version = "0.0.0-dev"
 type app struct {
 	smolvmPath string
 	fleet      *fleet.Manager
+	activity   activity.Recorder // where commands that touch a desktop are recorded; nil disables
 }
 
 func (a *app) setup() error {
@@ -44,7 +47,9 @@ func (a *app) setup() error {
 	}
 	m.TemplateLockPath = filepath.Join(root, ".adf", "template.lock")
 	m.Host = host.Read
-	m.PauseUnsupported = pauseUnsupported()
+	m.PauseUnsupported = pauseUnsupported(runtime.GOOS, func() (string, error) {
+		return smolvm.New(bin, runner.Exec{}).Version(context.Background())
+	})
 	m.PrebuiltImage = prebuiltImage()
 	if m.Limits, err = limitsFromEnv(fleet.DefaultLimits()); err != nil {
 		return err
@@ -72,6 +77,9 @@ func findSmolvm(flagValue string) (string, error) {
 
 func newRootCmd() *cobra.Command {
 	a := &app{}
+	if log := activityLog(); log != nil {
+		a.activity = log
+	}
 	root := &cobra.Command{
 		Use:           "adf",
 		Short:         "Run a fleet of sandboxed Linux desktops for AI agents",
@@ -81,6 +89,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&a.smolvmPath, "smolvm", os.Getenv("ADF_SMOLVM"), "path to the smolvm binary (env ADF_SMOLVM)")
 	root.AddCommand(lifecycleCommands(a)...)
+	root.AddCommand(saveCommands(a)...)
 	root.AddCommand(actionCommands(a)...)
 	root.AddCommand(mcpCommand(a))
 	root.AddCommand(cuaServerCommand(a))

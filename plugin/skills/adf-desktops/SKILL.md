@@ -5,7 +5,7 @@ description: Use when a task needs a real browser or computer rather than a plai
 
 # Running adf desktops
 
-adf gives you sandboxed Linux desktops (1280x800, Firefox, Debian) through its MCP tools. Each desktop is an isolated microVM that starts in about a second, so use as many as the task needs and the computer allows. The user watches them all live in the adf console.
+adf gives you sandboxed Linux desktops (1280x800) through its MCP tools: Debian with Firefox by default, or Ubuntu with Google Chrome (`create_desktop` with `os: "ubuntu"`, for example when a site needs Chrome). Chrome on Ubuntu saves downloads to `/home/adf/Downloads`, Firefox on Debian to `/root/Downloads`. Each desktop is an isolated microVM that starts in about a second, so use as many as the task needs and the computer allows. The user watches them all live in the adf console.
 
 If the adf tools (`create_desktop`, `fleet_status` and the rest) are not available, tell the user to install adf from https://github.com/CodeGeek04/agent-desktop-fleet and add `adf mcp` as an MCP server.
 
@@ -16,7 +16,7 @@ Break the task into independent pieces that can run at the same time, one deskto
 - testing a web app: one desktop per test account, role or feature area
 - researching 6 products or vendors: one desktop each
 
-Use one desktop for a single linear task. Don't create desktops you will not use. Give each a short, descriptive lowercase name (`seattle-flights`, `qa-checkout`) that is not already taken (`list_desktops`).
+Use one desktop for a single linear task. Don't create desktops you will not use. Give each a `title` that says what it is for, such as "Seattle flights" or "Checkout test, user 2" (one line, at most 80 characters; the user sees it in the console), and leave out `name`: `create_desktop` then picks a free ID such as `d-7f3a2c1b` and states it in its reply. Every other tool takes that ID. Add a `description` if the user would want more detail. If a desktop's job changes, update its title with `edit_desktop`.
 
 ## 2. Check the room
 
@@ -26,8 +26,8 @@ Call `fleet_status` before creating several desktops. It reports how many more f
 
 If you can start subagents (for example Claude Code's Agent tool), start one per desktop, all at once, so they run at the same time. A fast model (such as Sonnet in Claude Code) is usually enough for driving a desktop. If you cannot, drive the desktops yourself in turns: one action on each before the next round, rather than finishing one desktop before starting the next.
 
-Give each subagent a complete brief, since it sees nothing else:
-- its desktop name, and to create it with `create_desktop` if it does not exist
+Create the desktops yourself first, each with a title, so you know every ID for the clean-up. Then give each subagent a complete brief, since it sees nothing else:
+- its desktop ID, exactly as `create_desktop` returned it
 - to use only that desktop, and never create, delete or touch other desktops
 - the goal and exactly which facts to bring back, in a few short lines
 - a firm budget of about 25 actions: when it runs out, stop and report what it has, marking anything unconfirmed
@@ -56,5 +56,5 @@ When the task is done, delete every desktop you created with `delete_desktop`, i
 ## When something fails
 
 - "not enough room on this computer": finish or delete one of your desktops first, or run fewer at once
-- "no running desktop named ...": create it with `create_desktop` (or check the name with `list_desktops`)
-- the very first `create_desktop` on a computer downloads and prepares the desktop image, which takes a minute or two; later ones take about a second
+- "no running desktop named ...": check the ID with `list_desktops` (it shows each desktop's title too), or create one with `create_desktop`
+- the first desktop of each OS builds that OS's template, which takes a few minutes; later ones take about a second

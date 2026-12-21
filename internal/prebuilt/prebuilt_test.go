@@ -83,8 +83,14 @@ func TestGetFailsWhenUnavailable(t *testing.T) {
 }
 
 func TestURL(t *testing.T) {
-	want := "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/image-v3/adf-desktop-v3-linux-arm64.tar.gz"
-	if got := URL("3", "arm64"); got != want {
-		t.Fatalf("URL = %q", got)
+	cases := []struct{ os, want string }{
+		// Debian keeps the names from before the catalog, so older adf versions find their images.
+		{"debian", "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/image-v3/adf-desktop-v3-linux-arm64.tar.gz"},
+		{"ubuntu", "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/image-ubuntu-v3/adf-desktop-ubuntu-v3-linux-arm64.tar.gz"},
+	}
+	for _, c := range cases {
+		if got := URL(c.os, "3", "arm64"); got != c.want {
+			t.Errorf("URL(%q) = %q, want %q", c.os, got, c.want)
+		}
 	}
 }

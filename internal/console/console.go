@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -60,9 +61,16 @@ type desktopStats struct {
 }
 
 type desktopJSON struct {
-	Name  string        `json:"name"`
-	State string        `json:"state"`
-	Stats *desktopStats `json:"stats,omitempty"`
+	Name        string        `json:"name"`
+	Title       string        `json:"title,omitempty"`
+	Description string        `json:"description,omitempty"`
+	State       string        `json:"state"`
+	OS          string        `json:"os"`
+	Stats       *desktopStats `json:"stats,omitempty"`
+}
+
+func toJSON(d fleet.Desktop) desktopJSON {
+	return desktopJSON{Name: d.Name, Title: d.Title, Description: d.Description, State: d.State, OS: d.OS}
 }
 
 // New returns a console for f.
@@ -87,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/desktops", s.handleList)
 	api.HandleFunc("POST /api/desktops", s.handleCreate)
 	api.HandleFunc("DELETE /api/desktops/{name}", s.handleDelete)
+	api.HandleFunc("PATCH /api/desktops/{name}", s.handleEdit)
 	api.HandleFunc("POST /api/desktops/{name}/start", s.handleStart)
 	api.HandleFunc("POST /api/desktops/{name}/stop", s.handleStop)
 	api.HandleFunc("POST /api/desktops/{name}/pause", s.handlePause)
@@ -197,11 +206,12 @@ func writeMessage(w http.ResponseWriter, status int, msg string) {
 func writeErr(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, computer.ErrInvalid), errors.Is(err, fleet.ErrInvalidName):
+	case errors.Is(err, computer.ErrInvalid), errors.Is(err, fleet.ErrInvalidName), errors.Is(err, fleet.ErrUnknownOS),
+		errors.Is(err, fleet.ErrInvalidText), errors.Is(err, fleet.ErrNoChange):
 		status = http.StatusBadRequest
 	case errors.Is(err, fleet.ErrNotFound), smolvm.IsNotFound(err):
 		status = http.StatusNotFound
-	case errors.Is(err, fleet.ErrExists):
+	case errors.Is(err, fleet.ErrExists), errors.Is(err, fleet.ErrBrowserControlNoPause):
 		status = http.StatusConflict
 	}
 	writeMessage(w, status, err.Error())
@@ -230,9 +240,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	catalog := make([]map[string]string, 0, len(image.Catalog))
+	for _, o := range image.Catalog {
+		catalog = append(catalog, map[string]string{"name": o.Name, "summary": o.Summary})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"template":           state,
 		"capacity":           capacity,
+		"templates":          capacity.Templates,
+		"catalog":            catalog,
+		"default":            image.Default,
 		"idle_pause_seconds": int(s.opts.IdlePause.Seconds()),
 		"adf_path":           s.opts.AdfPath,
 		"pause_unsupported":  s.fleet.PauseUnsupported,
@@ -254,7 +271,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	out := []desktopJSON{}
 	s.statsMu.Lock()
 	for _, d := range ds {
-		j := desktopJSON{Name: d.Name, State: d.State}
+		j := toJSON(d)
 		if st, ok := s.stats[d.Name]; ok && d.State == "running" {
 			j.Stats = &st
 		}
@@ -266,27 +283,66 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name string `json:"name"`
+		Name        string `json:"name"`
+		OS          string `json:"os"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
-		writeMessage(w, http.StatusBadRequest, `send JSON like {"name": "agent-1"}`)
+		writeMessage(w, http.StatusBadRequest, `send JSON like {"title": "Checkout test", "os": "debian"}, with an optional "name" and "description"`)
 		return
 	}
-	if err := fleet.ValidateName(body.Name); err != nil {
-		writeErr(w, err)
-		return
-	}
-	start := time.Now()
-	err := s.fleet.EnsureTemplate(r.Context())
-	if err == nil {
-		_, err = s.fleet.CreateDesktop(r.Context(), body.Name)
-	}
-	s.record(body.Name, "create_desktop", "", start, err)
+	// Check everything before the template, whose first build takes minutes.
+	opts, err := fleet.CreateOptions{Name: body.Name, Title: body.Title, Description: body.Description}.Validate()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"name": body.Name})
+	o, err := fleet.LookupOS(body.OS)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	opts.OS = o.Name
+	start := time.Now()
+	// A failed create is logged under the name that was asked for; a made one under its ID.
+	d := fleet.Desktop{Name: opts.Name}
+	err = s.fleet.EnsureTemplate(r.Context(), o.Name)
+	if err == nil {
+		var made fleet.Desktop
+		if made, err = s.fleet.CreateDesktop(r.Context(), opts); err == nil {
+			d = made
+		}
+	}
+	s.record(d.Name, "create_desktop", o.Name, start, err)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toJSON(d))
+}
+
+// handleEdit changes a desktop's title and description: {"title": "...", "description": "..."}.
+// A field left out stays as it is, and an empty string clears it.
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var body struct {
+		Title       *string `json:"title"`
+		Description *string `json:"description"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+		writeMessage(w, http.StatusBadRequest, `send JSON like {"title": "Checkout test", "description": ""}`)
+		return
+	}
+	e := fleet.EditOptions{Title: body.Title, Description: body.Description}
+	start := time.Now()
+	d, err := s.fleet.Edit(r.Context(), name, e)
+	s.record(name, "edit_desktop", e.Summary(), start, err)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toJSON(d))
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
@@ -366,10 +422,14 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if events == nil {
-		events = []activity.Event{}
+	// Quiet events only mark a desktop as in use (for the idle pauser); people do not see them.
+	shown := []activity.Event{}
+	for _, e := range events {
+		if !e.Quiet {
+			shown = append(shown, e)
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": events, "cursor": cursor})
+	writeJSON(w, http.StatusOK, map[string]any{"events": shown, "cursor": cursor})
 }
 
 // frameCache keeps the latest frame per desktop so several viewers share one capture.

@@ -86,10 +86,35 @@ func TestLifecycleArgs(t *testing.T) {
 		}, []string{"machine", "branch", "--error-format", "json", "--from", "adf-template", "--name", "adf-a", "--label", "adf.role=desktop"}},
 		{"stop", func(c *Client) error { return c.Stop(ctx, "n") },
 			[]string{"machine", "stop", "--error-format", "json", "--name", "n"}},
+		{"force stop", func(c *Client) error { return c.ForceStop(ctx, "n") },
+			[]string{"machine", "stop", "--error-format", "json", "--name", "n", "--force"}},
+		{"checkpoint", func(c *Client) error {
+			return c.Checkpoint(ctx, CheckpointOpts{Name: "adf-a", Output: "/s/a.checkpoint"})
+		}, []string{"machine", "checkpoint", "--error-format", "json", "--name", "adf-a", "--output", "/s/a.checkpoint"}},
+		{"checkpoint into a store", func(c *Client) error {
+			return c.Checkpoint(ctx, CheckpointOpts{Name: "adf-a", Output: "/s/a.checkpoint", Store: "/s"})
+		}, []string{"machine", "checkpoint", "--error-format", "json", "--name", "adf-a", "--output", "/s/a.checkpoint", "--store", "/s"}},
+		{"restore", func(c *Client) error {
+			return c.Restore(ctx, RestoreOpts{From: "/s/a.checkpoint", Name: "adf-b", Labels: map[string]string{"adf.role": "desktop"}})
+		}, []string{"machine", "create", "--error-format", "json", "--name", "adf-b", "--from", "/s/a.checkpoint", "--label", "adf.role=desktop"}},
+		{"set labels", func(c *Client) error {
+			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.os": "ubuntu", "adf.used": "7"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.os=ubuntu", "--label", "adf.used=7"}},
+		{"set labels keeps the value verbatim", func(c *Client) error {
+			return c.SetLabels(ctx, "adf-b", map[string]string{"adf.title": "Checkout, user=2 \u00e9\U0001F600"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=Checkout, user=2 \u00e9\U0001F600"}},
+		{"update labels sets and removes in one command", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", map[string]string{"adf.title": "New, v=2"}, []string{"adf.used", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--label", "adf.title=New, v=2", "--remove-label", "adf.description", "--remove-label", "adf.used"}},
+		{"update labels only removing", func(c *Client) error {
+			return c.UpdateLabels(ctx, "adf-b", nil, []string{"adf.title", "adf.description"})
+		}, []string{"machine", "update", "--error-format", "json", "--name", "adf-b", "--remove-label", "adf.description", "--remove-label", "adf.title"}},
 		{"delete", func(c *Client) error { return c.Delete(ctx, "n", false) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force"}},
 		{"delete cascade", func(c *Client) error { return c.Delete(ctx, "n", true) },
 			[]string{"machine", "delete", "--error-format", "json", "--name", "n", "--force", "--cascade"}},
+		{"publish port", func(c *Client) error { return c.PublishPort(ctx, "adf-a", 49152, 9222) },
+			[]string{"machine", "update", "--error-format", "json", "--name", "adf-a", "-p", "49152:9222"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,5 +199,43 @@ func TestPauseAndResumeArgs(t *testing.T) {
 		if !reflect.DeepEqual(f.Calls[i].Args, w) {
 			t.Fatalf("call %d = %q, want %q", i, f.Calls[i].Args, w)
 		}
+	}
+}
+
+func TestListParsesPortMappings(t *testing.T) {
+	f := &runner.Fake{Results: []runner.Result{{Stdout: []byte(`[
+	 {"name":"adf-a","state":"running","labels":{},"port_mappings":[{"guest":9222,"host":49152,"protocol":"tcp"}]},
+	 {"name":"adf-b","state":"running","labels":{},"port_mappings":[]}
+	]`)}}}
+	ms, err := New("smolvm", f).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PortMapping{{Host: 49152, Guest: 9222, Protocol: "tcp"}}
+	if !reflect.DeepEqual(ms[0].PortMappings, want) {
+		t.Fatalf("port mappings = %+v, want %+v", ms[0].PortMappings, want)
+	}
+	if len(ms[1].PortMappings) != 0 {
+		t.Fatalf("second machine has port mappings: %+v", ms[1].PortMappings)
+	}
+}
+
+func TestSetLabelsWithNoLabelsRunsNothing(t *testing.T) {
+	f := &runner.Fake{}
+	if err := New("smolvm", f).SetLabels(ctx, "adf-a", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %q, want no command", f.Calls)
+	}
+}
+
+func TestUpdateLabelsWithNothingToChangeRunsNothing(t *testing.T) {
+	f := &runner.Fake{}
+	if err := New("smolvm", f).UpdateLabels(ctx, "adf-a", map[string]string{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %q, want no command", f.Calls)
 	}
 }

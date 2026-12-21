@@ -25,6 +25,14 @@ type Machine struct {
 	Branchable    bool              `json:"branchable"`
 	ParentMachine string            `json:"parent_machine"`
 	CreatedAt     int64             `json:"created_at"`
+	PortMappings  []PortMapping     `json:"port_mappings"`
+}
+
+// PortMapping is a guest port published on this computer's loopback.
+type PortMapping struct {
+	Host     int    `json:"host"`
+	Guest    int    `json:"guest"`
+	Protocol string `json:"protocol"`
 }
 
 // Client runs smolvm commands.
@@ -120,9 +128,79 @@ func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	return err
 }
 
+// PublishPort publishes a guest TCP port on host port `host` of this computer's loopback.
+// It works on a running machine and applies at once.
+func (c *Client) PublishPort(ctx context.Context, name string, host, guest int) error {
+	_, err := c.machine(ctx, nil, "update", "--name", name, "-p", strconv.Itoa(host)+":"+strconv.Itoa(guest))
+	return err
+}
+
 // Stop stops a machine.
 func (c *Client) Stop(ctx context.Context, name string) error {
 	_, err := c.machine(ctx, nil, "stop", "--name", name)
+	return err
+}
+
+// ForceStop stops a machine at once, without syncing its filesystems, so writes not yet on
+// disk are lost. It works where Stop cannot, such as on a machine an older smolvm started.
+func (c *Client) ForceStop(ctx context.Context, name string) error {
+	_, err := c.machine(ctx, nil, "stop", "--name", name, "--force")
+	return err
+}
+
+// CheckpointOpts configures a checkpoint of a running machine.
+type CheckpointOpts struct {
+	Name   string // the running machine
+	Output string // where to write it; smolvm requires a name ending in .checkpoint
+	Store  string // optional directory whose unchanged chunks are reused; Output then becomes a directory
+}
+
+// Checkpoint saves a running machine, memory included, as a portable checkpoint that
+// `machine create --from` restores on any host with the same CPU architecture. The machine
+// pauses for a moment and keeps running. smolvm never overwrites an existing output.
+func (c *Client) Checkpoint(ctx context.Context, o CheckpointOpts) error {
+	args := []string{"--name", o.Name, "--output", o.Output}
+	if o.Store != "" {
+		args = append(args, "--store", o.Store)
+	}
+	_, err := c.machine(ctx, nil, "checkpoint", args...)
+	return err
+}
+
+// RestoreOpts configures a machine created from a checkpoint.
+type RestoreOpts struct {
+	From   string // a .checkpoint file or directory
+	Name   string
+	Labels map[string]string
+}
+
+// Restore creates a stopped machine from a checkpoint. Starting it continues the saved
+// execution: running programs and memory come back as they were.
+func (c *Client) Restore(ctx context.Context, o RestoreOpts) error {
+	args := append([]string{"--name", o.Name, "--from", o.From}, labelArgs(o.Labels)...)
+	_, err := c.machine(ctx, nil, "create", args...)
+	return err
+}
+
+// SetLabels sets labels on a machine, replacing any values the keys had. Labels are host-side
+// metadata, so this works while the machine runs.
+func (c *Client) SetLabels(ctx context.Context, name string, labels map[string]string) error {
+	return c.UpdateLabels(ctx, name, labels, nil)
+}
+
+// UpdateLabels sets the labels in set and removes the keys in remove, in one smolvm command so
+// that both changes happen or neither does. Like SetLabels, it works while the machine runs.
+func (c *Client) UpdateLabels(ctx context.Context, name string, set map[string]string, remove []string) error {
+	if len(set) == 0 && len(remove) == 0 {
+		return nil
+	}
+	args := append([]string{"--name", name}, labelArgs(set)...)
+	sorted := append([]string(nil), remove...)
+	sort.Strings(sorted)
+	for _, k := range sorted {
+		args = append(args, "--remove-label", k)
+	}
+	_, err := c.machine(ctx, nil, "update", args...)
 	return err
 }
 

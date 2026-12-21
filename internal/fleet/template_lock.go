@@ -8,20 +8,35 @@ import (
 	"time"
 )
 
-func (m *Manager) lockTemplate(ctx context.Context) (func(), error) {
+// lockTemplate serializes work on one template: within this process through templateLock, and
+// with other processes using the same fleet through a lock file when TemplateLockPath is set.
+func (m *Manager) lockTemplate(ctx context.Context, name string) (func(), error) {
+	lock := m.templateLock(name)
+	lock.Lock()
 	if m.TemplateLockPath == "" {
-		m.mu.Lock()
-		return m.mu.Unlock, nil
+		return lock.Unlock, nil
 	}
-	file, err := acquireTemplateLock(ctx, m.TemplateLockPath)
+	file, err := acquireTemplateLock(ctx, m.templateLockFile(name))
 	if err != nil {
+		lock.Unlock()
 		return nil, fmt.Errorf("lock desktop template: %w", err)
 	}
 	return func() {
 		if err := file.Close(); err != nil {
 			m.logf(ctx, "release desktop template lock: %v", err)
 		}
+		lock.Unlock()
 	}, nil
+}
+
+// templateLockFile returns the lock file for one template machine. The default template uses
+// TemplateLockPath itself; other templates get their own file, so building one OS does not
+// hold up creates from another.
+func (m *Manager) templateLockFile(name string) string {
+	if name == TemplateName {
+		return m.TemplateLockPath
+	}
+	return m.TemplateLockPath + "." + name
 }
 
 func acquireTemplateLock(ctx context.Context, path string) (*os.File, error) {

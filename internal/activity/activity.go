@@ -19,6 +19,7 @@ const (
 	SourceAgent   = "agent"   // an MCP tool call
 	SourceConsole = "console" // a person using the web console
 	SourceCua     = "cua"     // a Cua SDK client through adf cua-server
+	SourceCLI     = "cli"     // an adf command run in a terminal, by a person or a coding agent
 )
 
 // Event is one action on one desktop.
@@ -31,6 +32,9 @@ type Event struct {
 	OK         bool      `json:"ok"`
 	Error      string    `json:"error,omitempty"`
 	DurationMS int64     `json:"duration_ms"`
+	// Quiet marks an event that only shows the desktop is in use, such as a recorder's
+	// screenshot. LastActive counts it; feeds for people should skip it.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Recorder receives events. Recording must never make an action fail.

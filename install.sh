@@ -67,6 +67,18 @@ if [ "${ADF_SKIP_SMOLVM:-}" != "1" ] && ! command -v smolvm >/dev/null 2>&1 && [
   say "Installing smolvm, which runs each desktop in a microVM (https://github.com/smol-machines/smolvm)"
   curl -fsSL https://smolmachines.com/install.sh | bash -s -- --no-modify-path \
     || fail "smolvm install failed; install it yourself, then run: adf doctor"
+else
+  # An installed smolvm older than 1.38 cannot resume paused desktops on Linux. Upgrading it
+  # under running desktops leaves them unreachable, so say how instead of doing it here.
+  smolvm_bin="$(command -v smolvm 2>/dev/null || echo "$HOME/.smolvm/smolvm")"
+  smolvm_version="$("$smolvm_bin" --version 2>/dev/null | awk '{print $NF}' | sed 's/^v//')" || smolvm_version=""
+  old_smolvm="$(printf '%s\n' "$smolvm_version" | awk -F. '$1 != "" && ($1 < 1 || ($1 == 1 && $2 < 38)) {print "yes"}')"
+  if [ "$old_smolvm" = "yes" ]; then
+    say ""
+    say "smolvm ${smolvm_version} is installed; adf works best with 1.38 or newer (pausing on Linux needs it)."
+    say "Stop or remove your running desktops first (adf ls, adf stop NAME), then upgrade it with:"
+    say "  curl -fsSL https://smolmachines.com/install.sh | bash"
+  fi
 fi
 
 say ""
