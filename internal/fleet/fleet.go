@@ -98,6 +98,9 @@ type Manager struct {
 	PauseUnsupported string
 	// FreePort returns a free TCP port on this computer's loopback, for publishing a guest port.
 	FreePort func() (int, error)
+	// TemplateLockPath coordinates template changes with other processes using the same fleet.
+	// If unset, template operations are only serialized within this manager.
+	TemplateLockPath string
 
 	mu        sync.Mutex             // guards templates
 	templates map[string]*sync.Mutex // one lock per template machine (see templateLock)
