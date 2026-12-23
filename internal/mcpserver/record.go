@@ -52,6 +52,9 @@ func recordedUnless[In, Out any](t *tools, action string, desktop func(In) strin
 		if picked != "" {
 			name = picked
 		}
+		if t.isolated != nil && t.isolated.name != name {
+			return res, out, err // another desktop's name: keep denied calls out of the console feed
+		}
 		e := activity.Event{Time: start, Desktop: name, Source: activity.SourceAgent, Action: action,
 			OK: err == nil, DurationMS: time.Since(start).Milliseconds()}
 		if quiet != nil && quiet(in) {

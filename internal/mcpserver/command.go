@@ -54,6 +54,6 @@ func (t *tools) runCommand(ctx context.Context, _ *mcp.CallToolRequest, in comma
 	case errors.As(err, &exitErr):
 		return nil, commandOut{ExitCode: exitErr.Code, Stdout: truncate(out), Stderr: truncate(exitErr.Stderr)}, nil
 	default:
-		return nil, commandOut{}, explain(in.Desktop, err)
+		return nil, commandOut{}, t.explain(in.Desktop, err)
 	}
 }

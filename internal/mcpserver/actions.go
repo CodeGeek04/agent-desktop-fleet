@@ -104,7 +104,7 @@ func (t *tools) act(ctx context.Context, desktop string, shot *bool, note string
 		return nil, nil, err
 	}
 	if err := do(c); err != nil {
-		return nil, nil, explain(desktop, err)
+		return nil, nil, t.explain(desktop, err)
 	}
 	return t.withScreenshot(ctx, desktop, shot, t.opts.Settle, note)
 }
@@ -168,7 +168,7 @@ func (t *tools) cursorPosition(ctx context.Context, _ *mcp.CallToolRequest, in d
 	}
 	x, y, err := c.CursorPosition(ctx)
 	if err != nil {
-		return nil, cursorOut{}, explain(in.Desktop, err)
+		return nil, cursorOut{}, t.explain(in.Desktop, err)
 	}
 	return nil, cursorOut{X: x, Y: y}, nil
 }

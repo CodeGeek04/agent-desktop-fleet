@@ -125,9 +125,11 @@ func (m *Manager) EnsureTemplate(ctx context.Context, osName string) error {
 		return err
 	}
 	name := TemplateFor(o.Name)
-	lock := m.templateLock(name)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := m.lockTemplate(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	t, err := m.find(ctx, name)
 	if err != nil {
 		return err
@@ -255,9 +257,11 @@ func (m *Manager) WarmTemplate(ctx context.Context, osName string) error {
 		return err
 	}
 	name := TemplateFor(o.Name)
-	lock := m.templateLock(name)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := m.lockTemplate(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	t, err := m.find(ctx, name)
 	if err != nil {
 		return err

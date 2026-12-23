@@ -18,6 +18,7 @@ import (
 
 func mcpCommand(a *app) *cobra.Command {
 	var httpAddr, token string
+	var isolated bool
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve MCP tools for agents over stdio (default) or HTTP",
@@ -29,11 +30,10 @@ func mcpCommand(a *app) *cobra.Command {
 			"random token is generated and printed to stderr.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := a.setup(); err != nil {
-				return err
+			if isolated && httpAddr != "" {
+				return errors.New("--isolated requires stdio and cannot be used with --http")
 			}
-			idle, err := idleFromEnv()
-			if err != nil {
+			if err := a.setup(); err != nil {
 				return err
 			}
 			opts := mcpserver.Options{Version: version, Settle: mcpserver.DefaultSettle}
@@ -41,6 +41,14 @@ func mcpCommand(a *app) *cobra.Command {
 			if log := activityLog(); log != nil {
 				opts.Activity = log // assigned only when non-nil, so the interface is never a typed nil
 				logPath = log.Path
+			}
+			if isolated {
+				// No idle pauser: it acts on the whole fleet, not only this session's desktop.
+				return mcpserver.RunIsolated(cmd.Context(), a.fleet, opts, &mcp.StdioTransport{})
+			}
+			idle, err := idleFromEnv()
+			if err != nil {
+				return err
 			}
 			go runIdlePauser(cmd.Context(), a.fleet, logPath, idle)
 			server := mcpserver.New(a.fleet, opts)
@@ -52,6 +60,7 @@ func mcpCommand(a *app) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&httpAddr, "http", "", "serve streamable HTTP on this address, such as 127.0.0.1:7400")
 	cmd.Flags().StringVar(&token, "token", os.Getenv("ADF_MCP_TOKEN"), "bearer token for HTTP (env ADF_MCP_TOKEN)")
+	cmd.Flags().BoolVar(&isolated, "isolated", false, "serve one disposable desktop for this stdio connection, without fleet tools")
 	return cmd
 }
 

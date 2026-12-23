@@ -40,6 +40,12 @@ func createSchema() *jsonschema.Schema {
 	if err != nil {
 		panic(err) // createIn is fixed at compile time, so this cannot fail at run time
 	}
+	limitOS(s)
+	return s
+}
+
+// limitOS limits a create schema's os property to the catalog.
+func limitOS(s *jsonschema.Schema) {
 	names := make([]any, 0, len(image.Catalog))
 	for _, n := range image.Names() {
 		names = append(names, n)
@@ -47,7 +53,6 @@ func createSchema() *jsonschema.Schema {
 	s.Properties["os"].Enum = names
 	s.Properties["os"].Description = "which desktop to create (see the tool description); omit for " + image.Default
 	s.Properties["os"].Default = json.RawMessage(strconv.Quote(image.Default))
-	return s
 }
 
 // catalogText lists the desktop environments for descriptions, such as

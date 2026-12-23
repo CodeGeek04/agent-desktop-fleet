@@ -176,6 +176,31 @@ Remote clients can use streamable HTTP with a bearer token:
 ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0.0.1:7400/mcp
 ```
 
+### One desktop per MCP connection
+
+For a chat that should not have access to the whole fleet, configure a dedicated stdio server with
+command `adf` and arguments `["mcp", "--isolated"]`. Start a **separate process per chat**. Clients
+that share one MCP process across chats also share its desktop; do not register an unrestricted
+`adf mcp` server alongside it if desktop access needs to be scoped.
+
+The client calls `create_desktop` with `{}` (or with an optional `title`, `description` and `os`)
+and uses the returned desktop ID with the screenshot, pointer, and keyboard tools. Creation is lazy,
+reuses the warm template, and returns the same desktop on repeated calls. Warm the template with
+`adf init` (or `adf init --os ubuntu`) before starting chats if the first template download would
+exceed the client's tool timeout. If chats start together on a fresh fleet,
+only one ADF process prepares the shared template at a time; the others wait before branching
+their own desktops. Use the same user environment and smolvm state directory for processes that
+share a fleet. The scoped server rejects any other desktop ID and does not expose fleet discovery,
+lifecycle (edit, pause, start, delete), browser control, or guest shell tools, and it does not run
+the idle pauser. It deletes its
+desktop on a normal disconnect. If the process is forcibly killed, the host operator can remove a
+leftover `session-…` desktop with `adf rm`.
+
+This scopes the MCP connection, not host permissions. The host operator can still inspect the
+desktop in `adf console`. Do not give the chat a host shell, an unrestricted MCP or Cua endpoint,
+or other access to the local fleet if it must remain within its desktop. Native Windows
+virtualization is not supported by this mode.
+
 ## Browser control for recorders (WebDriver BiDi)
 
 Screenshots show what an agent saw. Browser control shows what the browser did: a program on your
@@ -224,8 +249,8 @@ Know the limits before you turn it on:
   remote control). Create a new desktop with `browser_control` to get it back.
 - **No pausing or saving.** smolvm cannot resume such a desktop, so it cannot be paused or saved,
   and idle pausing leaves it running: delete it when you are done.
-- **MCP and Debian only.** `adf create`, the console and the Cua API do not offer it, and Ubuntu
-  desktops do not offer it yet.
+- **MCP and Debian only.** `adf create`, the console, the Cua API and `adf mcp --isolated` do not
+  offer it, and Ubuntu desktops do not offer it yet.
 
 A recorder that takes a screenshot every second can pass `quiet: true` to `screenshot` to keep
 those frames out of the console's activity feed. They still count as activity, so a desktop being
